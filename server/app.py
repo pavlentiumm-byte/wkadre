@@ -1,9 +1,8 @@
-"""Private, dependency-free Wkadre pilot. Run from repository via python3 -m server.app."""
+"""Private Wkadre test pilot. Run from repository via python3 -m server.app."""
 from __future__ import annotations
 
 import hashlib
 import hmac
-import html
 import json
 import mimetypes
 import os
@@ -11,24 +10,16 @@ import re
 import secrets
 import sqlite3
 import time
-from datetime import date
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from server import profiles
+from server import profiles, castings
+from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
+from server.profile_views import ProfileViews
+from server.casting_views import CastingViews
 
 ROOT = Path(__file__).resolve().parents[1]
-ROLES = ("Модель", "Фотограф", "Визажист", "Стилист", "Видеограф", "Агентство", "Бренд", "Другое")
-FORMATS = {"tfp": "TFP", "paid": "Оплата", "discuss": "Обсуждается"}
-STATES = {"pending": "На согласовании", "confirmed": "Подтверждена", "cancelled": "Отменена", "completed": "Завершена"}
-FIELDS = {"title": 100, "concept": 2000, "date": 10, "time": 5, "city": 100, "location": 250,
-          "role": 100, "amount": 20, "currency": 3, "format": 12, "duration": 4,
-          "requirements": 2000, "comment": 2000}
-LABELS = {"title": "Название", "concept": "Идея", "date": "Дата", "time": "Время", "city": "Город",
-          "location": "Место", "role": "Роль участника", "format": "Формат", "amount": "Бюджет",
-          "currency": "Валюта", "duration": "Длительность, мин.", "requirements": "Требования",
-          "comment": "Комментарий"}
 MAX_BODY = 24_000
 SESSION_TTL = 7 * 86400
 STATIC = {p.name for p in ROOT.iterdir() if p.is_file() and p.suffix in (".js", ".css")} | {"index.html"}
@@ -67,9 +58,6 @@ CREATE TABLE IF NOT EXISTS favorites (
 );
 """
 
-def esc(value):
-    return html.escape(str(value if value is not None else ""), quote=True)
-
 def password_hash(password):
     salt = secrets.token_bytes(16)
     digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
@@ -83,35 +71,6 @@ def password_verify(password, stored):
 def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
-def validate_terms(form):
-    terms = {}
-    for field, limit in FIELDS.items():
-        value = form.get(field, "").strip()
-        if len(value) > limit:
-            raise ValueError(f"{LABELS[field]}: слишком длинное значение.")
-        terms[field] = value
-    for field in ("title", "concept", "date", "time", "city", "location", "role"):
-        if not terms[field]:
-            raise ValueError(f"Заполни поле «{LABELS[field]}».")
-    try:
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", terms["date"]) or not 1900 <= date.fromisoformat(terms["date"]).year <= 2100:
-            raise ValueError()
-    except ValueError:
-        raise ValueError("Укажи корректную дату.") from None
-    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", terms["time"]):
-        raise ValueError("Укажи корректное время.")
-    if not terms["duration"].isdigit() or not 15 <= int(terms["duration"]) <= 1440:
-        raise ValueError("Длительность должна быть от 15 до 1440 минут.")
-    if terms["format"] not in FORMATS or terms["currency"] not in ("RUB", "USD", "EUR"):
-        raise ValueError("Укажи формат сотрудничества и валюту.")
-    if terms["format"] == "paid":
-        if not re.fullmatch(r"\d{1,9}(\.\d{1,2})?", terms["amount"]) or float(terms["amount"]) <= 0:
-            raise ValueError("Введи положительную сумму.")
-    else:
-        terms["amount"] = ""
-    return terms
-
-
 def connect(path):
     db = sqlite3.connect(path, timeout=10)
     db.row_factory = sqlite3.Row
@@ -124,31 +83,10 @@ def init_db(path):
         db.execute("PRAGMA journal_mode = WAL")
         db.executescript(SCHEMA)
         db.executescript(profiles.SCHEMA)
+        db.executescript(castings.SCHEMA)
     path.chmod(0o600)
 
-class Problem(Exception):
-    def __init__(self, status, message):
-        self.status, self.message = status, message
-
-def require_user(user):
-    if user is None:
-        raise Problem(401, "Сначала войди в аккаунт.")
-
-def field(name, label, value="", kind="text", required=False, limit=None):
-    req = " required" if required else ""
-    maximum = f' maxlength="{limit}"' if limit else ""
-    if kind == "textarea":
-        control = f'<textarea name="{esc(name)}"{req}{maximum}>{esc(value)}</textarea>'
-    else:
-        control = f'<input name="{esc(name)}" type="{esc(kind)}" value="{esc(value)}"{req}{maximum}>'
-    return f'<label class="form-label">{esc(label)}{control}</label>'
-
-def select(name, label, options, value=""):
-    return '<label class="form-label">'+esc(label)+f'<select name="{esc(name)}">'+"".join(
-        f'<option value="{esc(k)}"'+(" selected" if str(k)==str(value) else "")+f'>{esc(v)}</option>' for k,v in options
-    )+'</select></label>'
-
-class Handler(BaseHTTPRequestHandler):
+class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -213,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def page(self, title, body, status=200):
         user = self.user
-        nav = [("/", "◉", "Каталог"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"),
+        nav = [("/", "◉", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"),
                ("/favorites", "♡", "Избранное"), ("/profile", "○", "Профиль")] if user else [("/", "◉", "Главная"), ("/login", "○", "Вход")]
         links = "".join(f'<a href="{href}"><span aria-hidden="true">{icon}</span>{label}</a>' for href,icon,label in nav)
         header = self.form("/logout", "", "Выйти") if user else '<a href="/login">Войти</a>'
@@ -304,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
             self.page("Творчество начинается здесь", '<div class="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'</section><section class="pilot-panel"><h2>Новый тестовый аккаунт</h2><p>Логин латиницей, пароль от 10 символов. Настоящие данные не нужны.</p>'+self.form("/register",field("username","Логин",required=True,limit=32)+field("name","Псевдоним",required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES])+field("password","Пароль",kind="password",required=True,limit=128),"Создать аккаунт")+'</section></div>')
             return
         require_user(self.user)
-        if self.professional_get(path):
+        if self.professional_get(path) or self.casting_get(path,query):
             return
         if path in ("/", "/favorites"):
             q = query.get("q","")[:100].casefold()
@@ -381,186 +319,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.shoot_page(s)
             return
         raise Problem(404,"Страница не найдена.")
-
-    def professional_show(self,p):
-        details=profiles.get_details(self.db,p["id"],p["role"])
-        detail_rows=''.join(f'<dt>{esc(profiles.fields_for(p["role"])[k][0])}</dt><dd>{esc(v)}</dd>' for k,v in details.items())
-        data=f'<div class="pilot-panel"><h2>Профессиональные параметры</h2><dl class="pilot-terms">{detail_rows}</dl></div>' if detail_rows else ""
-        services=self.db.execute("SELECT id,title,description,price,duration FROM services WHERE user_id=? ORDER BY id DESC",(p["id"],)).fetchall()
-        service_html=''.join(self.service_card(s) for s in services)
-        if service_html:
-            data+='<div class="pilot-panel"><h2>Услуги и цены</h2>'+service_html+'</div>'
-        projects=self.db.execute("SELECT id,title,description,credits,project_kind FROM portfolio_projects WHERE user_id=? ORDER BY id DESC",(p["id"],)).fetchall()
-        if projects:
-            data+='<div class="pilot-panel"><h2>Портфолио</h2>'+"".join(self.project_card(row) for row in projects)+'</div>'
-        return data
-
-    def service_card(self,s,owner=False):
-        price=f'{s["price"]} ₽' if s["price"] is not None else "Цена обсуждается"
-        duration=f' · {s["duration"]} мин.' if s["duration"] is not None else ""
-        actions=self.form(f'/services/{s["id"]}/delete','<label><input type="checkbox" name="confirm" value="1" required> Удалить услугу</label>',"Удалить") if owner else ""
-        edit=f'<a class="pilot-secondary" href="/services/{s["id"]}/edit">Изменить</a>' if owner else ""
-        return f'<article class="pilot-service"><h3>{esc(s["title"])}</h3><p>{esc(price+duration)}</p><p class="pilot-text">{esc(s["description"])}</p>{edit}{actions}</article>'
-
-    def project_card(self,row,owner=False):
-        images=self.db.execute("SELECT id,caption,width,height FROM portfolio_images WHERE project_id=? ORDER BY id",(row["id"],)).fetchall()
-        gallery=''.join(f'<figure><img loading="lazy" src="/portfolio/images/{im["id"]}" alt="{esc(im["caption"] or row["title"])}"><figcaption>{esc(im["caption"])}</figcaption></figure>' for im in images[:3])
-        actions=f'<a class="pilot-secondary" href="/portfolio/{row["id"]}">Открыть серию ({len(images)})</a>'
-        return f'<article class="pilot-service"><span class="tag">{esc(profiles.PROJECT_KINDS[row["project_kind"]])}</span><h3>{esc(row["title"])}</h3><p class="pilot-text">{esc(row["description"])}</p><p>{esc(row["credits"])}</p><div class="pilot-gallery">{gallery}</div>{actions}</article>'
-
-    def get_project(self,pid):
-        row=self.db.execute("SELECT id,user_id,title,description,credits,project_kind FROM portfolio_projects WHERE id=?",(pid,)).fetchone()
-        if not row:
-            raise Problem(404,"Серия не найдена.")
-        return row
-
-    def service_form(self,row=None):
-        d=dict(row) if row else {}
-        return (field("title","Название услуги",d.get("title",""),required=True,limit=100)
-                +field("description","Описание и условия",d.get("description",""),kind="textarea",limit=1000)
-                +field("price","Цена, ₽ (или оставить пустой)",d.get("price") if d.get("price") is not None else "",limit=9)
-                +field("duration","Длительность, мин.",d.get("duration") if d.get("duration") is not None else "",limit=4))
-
-    def project_form(self, row=None):
-        d=dict(row) if row else {}
-        return (field("title","Название серии",d.get("title",""),required=True,limit=100)
-                +select("kind","Раздел",list(profiles.PROJECT_KINDS.items()),d.get("project_kind","portfolio"))
-                +field("description","Описание",d.get("description",""),kind="textarea",limit=1000)
-                +field("credits","Команда и авторство",d.get("credits",""),limit=400))
-
-    def professional_get(self,path):
-        uid=self.user["id"]
-        if path=="/services":
-            rows=self.db.execute("SELECT * FROM services WHERE user_id=? ORDER BY id DESC",(uid,)).fetchall()
-            self.page("Услуги и цены",'<div class="pilot-panel"><h2>Добавить услугу</h2>'+self.form("/services",self.service_form(),"Добавить")+'</div><div class="pilot-panel"><h2>Мои услуги</h2>'+("".join(self.service_card(s,True) for s in rows) or '<p>Пока нет услуг.</p>')+'</div>')
-            return True
-        if match:=re.fullmatch(r"/services/([0-9]{1,18})/edit",path):
-            row=self.db.execute("SELECT * FROM services WHERE id=? AND user_id=?",(int(match[1]),uid)).fetchone()
-            if not row:
-                raise Problem(404,"Услуга не найдена.")
-            self.page("Редактировать услугу",'<div class="pilot-panel">'+self.form(path,self.service_form(row))+'</div>')
-            return True
-        if path=="/portfolio":
-            rows=self.db.execute("SELECT * FROM portfolio_projects WHERE user_id=? ORDER BY id DESC",(uid,)).fetchall()
-            self.page("Мое портфолио",'<div class="pilot-panel"><h2>Новая серия</h2><p>До 10 серий, по 8 фотографий в каждой. Используй только вымышленные тестовые фото и собственные изображения.</p>'+self.form("/portfolio",self.project_form(),"Создать серию")+'</div><div class="pilot-panel"><h2>Мои серии</h2>'+("".join(self.project_card(r,True) for r in rows) or '<p>Пока нет серий.</p>')+'</div>')
-            return True
-        if match:=re.fullmatch(r"/portfolio/images/([0-9]{1,18})",path):
-            row=self.db.execute("SELECT image FROM portfolio_images WHERE id=?",(int(match[1]),)).fetchone()
-            if not row:
-                raise Problem(404,"Фото не найдено.")
-            self.send_content(200,row["image"],"image/jpeg")
-            return True
-        if match:=re.fullmatch(r"/portfolio/([0-9]{1,18})",path):
-            row=self.get_project(int(match[1]))
-            owner=row["user_id"]==uid
-            images=self.db.execute("SELECT id,caption,width,height FROM portfolio_images WHERE project_id=? ORDER BY id",(row["id"],)).fetchall()
-            gallery=""
-            for im in images:
-                controls=self.form(f'/portfolio/images/{im["id"]}/delete','<label><input type="checkbox" name="confirm" required value="1"> Удалить фото</label>',"Удалить") if owner else ""
-                gallery+=f'<figure><img loading="lazy" src="/portfolio/images/{im["id"]}" alt="{esc(im["caption"] or row["title"])}"><figcaption>{esc(im["caption"])}</figcaption>{controls}</figure>'
-            actions=""
-            if owner:
-                actions='<div class="pilot-panel"><h2>Редактировать серию</h2>'+self.form(f'/portfolio/{row["id"]}/edit',self.project_form(row))+'</div>'
-                actions+=f'<div class="pilot-panel"><h2>Добавить фото</h2><p>JPEG, PNG, WebP до 8 МБ и 20 Мп. Фото автоматически уменьшается и очищается от метаданных.</p><form class="pilot-form" action="/portfolio/{row["id"]}/upload" method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{esc(self.csrf)}"><label class="form-label">Фото<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required></label>{field("caption","Подпись",limit=200)}<button class="primary">Загрузить</button></form></div>'
-                actions+='<div class="pilot-panel">'+self.form(f'/portfolio/{row["id"]}/delete','<label><input type="checkbox" name="confirm" required value="1"> Удалить серию со всеми фото</label>',"Удалить серию")+'</div>'
-            self.page(row["title"],f'<div class="pilot-panel"><span class="tag">{esc(profiles.PROJECT_KINDS[row["project_kind"]])}</span><p class="pilot-text">{esc(row["description"])}</p><p>{esc(row["credits"])}</p><div class="pilot-gallery">{gallery}</div></div>{actions}')
-            return True
-        return False
-
-    def professional_post(self,path,f):
-        uid=self.user["id"]
-        if path=="/profile/details":
-            d=profiles.validate_details(self.user["role"],f)
-            self.db.execute("INSERT INTO professional_details VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET role=excluded.role,fields=excluded.fields",(uid,self.user["role"],json.dumps(d,ensure_ascii=False)))
-            self.db.commit()
-            self.redirect("/profile")
-            return True
-        if path=="/services" or re.fullmatch(r"/services/([0-9]{1,18})/(edit|delete)",path):
-            match=re.fullmatch(r"/services/([0-9]{1,18})/(edit|delete)",path)
-            self.db.execute("BEGIN IMMEDIATE")
-            if match:
-                sid=int(match[1])
-                row=self.db.execute("SELECT * FROM services WHERE id=? AND user_id=?",(sid,uid)).fetchone()
-                if not row:
-                    raise Problem(404,"Услуга не найдена.")
-                if match[2]=="delete":
-                    if f.get("confirm")!="1":
-                        raise Problem(400,"Подтверди удаление.")
-                    self.db.execute("DELETE FROM services WHERE id=? AND user_id=?",(sid,uid))
-                    self.db.commit()
-                    self.redirect("/services")
-                    return True
-            elif self.db.execute("SELECT count(*) FROM services WHERE user_id=?",(uid,)).fetchone()[0]>=10:
-                raise Problem(400,"Максимум 10 услуг.")
-            title=profiles.valid_text(f.get("title",""),"Название",100,True)
-            description=profiles.valid_text(f.get("description",""),"Описание",1000)
-            price=profiles.optional_int(f.get("price","").strip(),"Цена",0,999999999)
-            duration=profiles.optional_int(f.get("duration","").strip(),"Длительность",15,1440)
-            if match:
-                self.db.execute("UPDATE services SET title=?,description=?,price=?,duration=? WHERE id=? AND user_id=?",(title,description,price,duration,sid,uid))
-            else:
-                self.db.execute("INSERT INTO services(user_id,title,description,price,duration,created_at) VALUES (?,?,?,?,?,?)",(uid,title,description,price,duration,int(time.time())))
-            self.db.commit()
-            self.redirect("/services")
-            return True
-        if path=="/portfolio" or re.fullmatch(r"/portfolio/([0-9]{1,18})/(edit|delete|upload)",path):
-            match=re.fullmatch(r"/portfolio/([0-9]{1,18})/(edit|delete|upload)",path)
-            self.db.execute("BEGIN IMMEDIATE")
-            if match:
-                pid=int(match[1])
-                row=self.get_project(pid)
-                if row["user_id"]!=uid:
-                    raise Problem(404,"Серия не найдена.")
-                if match[2]=="delete":
-                    if f.get("confirm")!="1":
-                        raise Problem(400,"Подтверди удаление серии.")
-                    self.db.execute("DELETE FROM portfolio_projects WHERE id=? AND user_id=?",(pid,uid))
-                    self.db.commit()
-                    self.redirect("/portfolio")
-                    return True
-                if match[2]=="upload":
-                    if not isinstance(f.get("photo"),bytes):
-                        raise Problem(400,"Выбери фото.")
-                    if self.db.execute("SELECT count(*) FROM portfolio_images WHERE project_id=?",(pid,)).fetchone()[0]>=8:
-                        raise Problem(400,"Максимум 8 фотографий в серии.")
-                    caption=profiles.valid_text(f.get("caption",""),"Подпись",200)
-                    encoded,width,height=profiles.normalize_image(f["photo"])
-                    current=self.db.execute("SELECT COALESCE(SUM(length(i.image)),0) FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id WHERE p.user_id=?",(uid,)).fetchone()[0]
-                    if current+len(encoded)>profiles.MAX_USER_BYTES:
-                        raise Problem(400,"Достигнут лимит хранения 15 МБ.")
-                    self.db.execute("INSERT INTO portfolio_images(project_id,image,width,height,caption,created_at) VALUES (?,?,?,?,?,?)",(pid,encoded,width,height,caption,int(time.time())))
-                    self.db.commit()
-                    self.redirect(f"/portfolio/{pid}")
-                    return True
-            elif self.db.execute("SELECT count(*) FROM portfolio_projects WHERE user_id=?",(uid,)).fetchone()[0]>=10:
-                raise Problem(400,"Максимум 10 серий.")
-            title=profiles.valid_text(f.get("title",""),"Название",100,True)
-            description=profiles.valid_text(f.get("description",""),"Описание",1000)
-            credits=profiles.valid_text(f.get("credits",""),"Команда",400)
-            kind=f.get("kind","")
-            if kind not in profiles.PROJECT_KINDS:
-                raise Problem(400,"Укажи раздел портфолио.")
-            if match:
-                self.db.execute("UPDATE portfolio_projects SET title=?,description=?,credits=?,project_kind=? WHERE id=? AND user_id=?",(title,description,credits,kind,pid,uid))
-            else:
-                cursor=self.db.execute("INSERT INTO portfolio_projects(user_id,title,description,credits,project_kind,created_at) VALUES (?,?,?,?,?,?)",(uid,title,description,credits,kind,int(time.time())))
-                pid=cursor.lastrowid
-            self.db.commit()
-            self.redirect(f"/portfolio/{pid}")
-            return True
-        if match:=re.fullmatch(r"/portfolio/images/([0-9]{1,18})/delete",path):
-            iid=int(match[1])
-            self.db.execute("BEGIN IMMEDIATE")
-            row=self.db.execute("SELECT i.project_id FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id WHERE i.id=? AND p.user_id=?",(iid,uid)).fetchone()
-            if not row:
-                raise Problem(404,"Фото не найдено.")
-            if f.get("confirm")!="1":
-                raise Problem(400,"Подтверди удаление.")
-            self.db.execute("DELETE FROM portfolio_images WHERE id=?",(iid,))
-            self.db.commit()
-            self.redirect(f'/portfolio/{row["project_id"]}')
-            return True
-        return False
 
     def terms_form(self,t):
         out=""
@@ -646,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         require_user(self.user)
         uid=self.user["id"]
-        if self.professional_post(path,f):
+        if self.professional_post(path,f) or self.casting_post(path,f):
             return
         if path=="/logout":
             self.rotate_session(None)

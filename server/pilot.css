@@ -45,3 +45,7 @@ nav a span{font-size:19px;width:22px;text-align:center}
 .pilot-gallery img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;display:block;background:#eee}
 .pilot-gallery figcaption{font-size:11px;color:var(--muted);padding:5px 0;overflow-wrap:anywhere}
 @media(max-width:560px){.pilot-cover{height:160px}.pilot-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.pilot-slot{display:grid;grid-template-columns:1fr minmax(100px,160px);gap:10px;align-items:end}
+.pilot-actions-inline{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.pilot-list .pilot-panel{margin-bottom:0}
+@media(max-width:560px){.pilot-slot{grid-template-columns:minmax(0,1fr) 100px}.pilot-actions-inline .primary,.pilot-actions-inline .pilot-secondary{font-size:12px;padding:9px 10px}}
