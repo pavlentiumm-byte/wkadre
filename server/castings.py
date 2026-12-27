@@ -23,11 +23,25 @@ CREATE TABLE IF NOT EXISTS casting_applications (
  role TEXT NOT NULL, note TEXT NOT NULL, status TEXT NOT NULL
  CHECK(status IN ('applied','invited','rejected','withdrawn')),
  shoot_id INTEGER UNIQUE REFERENCES shoots(id), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 1,
  UNIQUE(casting_id,applicant)
 );
 CREATE INDEX IF NOT EXISTS casting_application_casting ON casting_applications(casting_id);
 CREATE INDEX IF NOT EXISTS casting_application_user ON casting_applications(applicant);
+CREATE TABLE IF NOT EXISTS casting_assessments (
+ application_id INTEGER PRIMARY KEY REFERENCES casting_applications(id) ON DELETE CASCADE,
+ stage TEXT NOT NULL CHECK(stage IN ('review','shortlist','reserve')),
+ notes TEXT NOT NULL, updated_at INTEGER NOT NULL
+);
 """
+ASSESSMENTS={"review":"На рассмотрении","shortlist":"Шорт-лист","reserve":"Резерв"}
+
+def migrate(db):
+    # Existing pilot databases have no application revision. Keep the prior rows intact.
+    columns={r[1] for r in db.execute("PRAGMA table_info(casting_applications)")}
+    if "revision" not in columns:
+        db.execute("ALTER TABLE casting_applications ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+
 STATUSES={"applied":"Отклик отправлен","invited":"Приглашение отправлено","rejected":"Отклонен","withdrawn":"Отозван"}
 def validate_role_slots(form, allowed_roles):
     items={}

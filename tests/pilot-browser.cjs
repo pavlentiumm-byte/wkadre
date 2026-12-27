@@ -156,8 +156,29 @@ async function run(){
   await b.getByRole('button',{name:'Отправить отклик'}).click();
   await c.goto(castingUrl);
   assert.doesNotMatch(await c.locator('main').innerText(),/Synthetic applicant note/);
+  await c.locator('[name=role]').selectOption('Модель');
+  await c.locator('[name=note]').fill('Another synthetic candidate');
+  await c.getByRole('button',{name:'Отправить отклик'}).click();
   await a.reload();
-  await a.getByRole('button',{name:'Предложить съемку',exact:true}).click();
+  const assessment=a.locator('form[action="/castings/1/applications/1/review"]');
+  await assessment.locator('[name=stage]').selectOption('shortlist');
+  await assessment.locator('[name=notes]').fill('Private synthetic shortlist note');
+  await assessment.getByRole('button',{name:'Сохранить пометку'}).click();
+  await b.reload();
+  assert.doesNotMatch(await b.locator('main').innerText(),/Private synthetic shortlist note/);
+  await a.getByRole('link',{name:'Сравнить кандидатов'}).click();
+  await a.locator('[name=candidate_1]').selectOption('1');
+  await a.locator('[name=candidate_2]').selectOption('2');
+  await a.getByRole('button',{name:'Сравнить'}).click();
+  assert.match(await a.locator('.pilot-compare-grid').innerText(),/Test Bob/);
+  assert.match(await a.locator('.pilot-compare-grid').innerText(),/Outsider/);
+  assert.doesNotMatch(await a.locator('.pilot-compare-grid').innerText(),/Private synthetic shortlist note/);
+  await a.getByRole('link',{name:'Вернуться к откликам'}).click();
+  await a.getByRole('link',{name:'Создать копию кастинга'}).click();
+  assert.match(await a.locator('[name=title]').inputValue(),/Копия/);
+  assert.equal(await a.locator('[name=date]').inputValue(),'');
+  await a.goto(castingUrl);
+  await a.locator('form[action="/castings/1/applications/1/invite"]').getByRole('button',{name:'Предложить съемку',exact:true}).click();
   await a.waitForURL('**/shoots/2');
   await b.goto(a.url());
   await b.getByRole('button',{name:'Принять',exact:true}).click();
@@ -401,7 +422,7 @@ async function run(){
   await c.goto(new URL('/demo/',base).href);
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
-  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, location shortlist and reapproval, opt-in inspiration, intermediate widths, four role dashboards, recipient withdrawal, unchanged demo');
+  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting pipeline comparison and copy, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, location shortlist and reapproval, opt-in inspiration, intermediate widths, four role dashboards, recipient withdrawal, unchanged demo');
  } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});

@@ -602,6 +602,83 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.b.request("/services/1/delete",{"confirm":"1"})[0],200)
         self.assertNotIn("Updated service",self.a.request("/people/2")[1])
 
+    def test_casting_revision_migrates_existing_application(self):
+        import sqlite3
+        from server import castings
+        db=sqlite3.connect(":memory:")
+        try:
+            db.execute("CREATE TABLE casting_applications(id INTEGER PRIMARY KEY, note TEXT NOT NULL)")
+            db.execute("INSERT INTO casting_applications VALUES(1,'Existing synthetic applicant')")
+            castings.migrate(db)
+            castings.migrate(db)
+            self.assertEqual(db.execute("SELECT id,note,revision FROM casting_applications").fetchone(),(1,"Existing synthetic applicant",1))
+        finally:
+            db.close()
+
+    def test_private_casting_pipeline_compare_copy_and_stale_review(self):
+        day=(date.today()+timedelta(days=10)).isoformat()
+        deadline=(date.today()+timedelta(days=5)).isoformat()
+        casting=dict(self.terms,title="Brand campaign",date=day,deadline=deadline,role_1="Модель",count_1="2",role_2="Стилист",count_2="1")
+        self.assertEqual(self.a.request("/castings/new",casting)[0],200)
+        for client,role in ((self.b,"Модель"),(self.c,"Стилист")):
+            self.assertEqual(client.request("/castings/1/apply",{"role":role,"revision":"1","note":"Applicant text"})[0],200)
+        review={"revision":"1","app_revision":"1","stage":"shortlist","notes":"Private organizer note <script>test</script>"}
+        self.assertEqual(self.b.request("/castings/1/applications/1/review",review)[0],404)
+        self.assertEqual(self.a.request("/castings/1/applications/1/review",review,csrf=False)[0],403)
+        self.assertEqual(self.a.request("/castings/1/applications/1/review",review)[0],200)
+        self.assertEqual(self.a.request("/castings/1/applications/1/review",review)[0],409)
+        page=self.a.request("/castings/1")[1]
+        self.assertIn("Private organizer note &lt;script&gt;test&lt;/script&gt;",page)
+        import json
+        owner_export=json.loads(self.a.request("/settings/export",{"current_password":"test-password-123"})[1])
+        candidate_export=json.loads(self.b.request("/settings/export",{"current_password":"test-password-123"})[1])
+        self.assertEqual(owner_export["my_casting_assessments"][0]["stage"],"shortlist")
+        self.assertEqual(candidate_export["my_casting_assessments"],[])
+        self.assertNotIn("Private organizer note",json.dumps(candidate_export))
+        self.assertIn("Шорт-лист",page)
+        self.assertIn("Мест: 2 · Зарезервировано: 0 · Свободно: 2",page)
+        self.assertNotIn("Private organizer note",self.b.request("/castings/1")[1])
+        self.assertNotIn("Private organizer note",self.c.request("/castings/1")[1])
+        self.assertIn("Bob test",self.a.request("/castings/1?candidate_stage=shortlist")[1])
+        self.assertNotIn("Eve test",self.a.request("/castings/1?candidate_stage=shortlist")[1])
+        self.assertNotIn("Bob test",self.a.request("/castings/1?candidate_role="+urllib.parse.quote("Стилист"))[1])
+        comparison="/castings/1/compare?candidate_1=1&candidate_2=2"
+        self.assertEqual(self.b.request(comparison)[0],404)
+        status,page=self.a.request(comparison)
+        self.assertEqual(status,200)
+        self.assertIn("Bob test",page)
+        self.assertIn("Eve test",page)
+        self.assertNotIn("Private organizer note",page)
+        self.assertNotIn("Applicant text",page)
+        self.assertEqual(self.a.request("/castings/1/compare?candidate_1=1&candidate_2=1")[0],400)
+        self.assertEqual(self.a.request("/castings/1/compare?candidate_1=1&candidate_2=999")[0],404)
+        self.assertEqual(self.a.request("/castings/1/applications/1/invite",{"revision":"1","app_revision":"1"})[0],409)
+        status,page=self.a.request("/castings/1/copy")
+        self.assertEqual(status,200)
+        self.assertIn("Копия · Brand campaign",page)
+        self.assertNotIn(day,page)
+        self.assertNotIn(deadline,page)
+        self.assertNotIn("Private organizer note",page)
+        self.assertEqual(self.b.request("/castings/1/copy")[0],404)
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM castings").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM shoots").fetchone()[0],0)
+        # Withdraw clears the internal assessment; a new application gets a new revision.
+        self.assertEqual(self.b.request("/castings/1/withdraw",{"app_revision":"1"})[0],409)
+        self.assertEqual(self.b.request("/castings/1/withdraw",{"app_revision":"2"})[0],200)
+        self.assertEqual(self.a.request(comparison)[0],404)
+        self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"1","app_revision":"3","note":"New application"})[0],200)
+        self.assertNotIn("Private organizer note",self.a.request("/castings/1")[1])
+        self.assertEqual(self.a.request("/castings/1/applications/1/review",review)[0],409)
+        self.assertEqual(self.a.request("/castings/1/applications/1/review",dict(review,app_revision="4",stage="reserve"))[0],200)
+        self.assertEqual(self.a.request("/people/3/block",{"confirm":"1"})[0],200)
+        self.assertEqual(self.a.request(comparison)[0],404)
+        self.assertEqual(self.a.request("/castings/1/applications/2/review",review)[0],403)
+        self.assertEqual(self.a.request("/castings/1/applications/1/invite",{"revision":"1","app_revision":"5"})[0],200)
+        self.assertIn("На согласовании",self.b.request("/shoots/1")[1])
+        self.assertIn("Мест: 2 · Зарезервировано: 1 · Свободно: 1",self.a.request("/castings/1")[1])
+        self.assertEqual(self.a.request("/castings/1/applications/1/review",dict(review,app_revision="6"))[0],409)
+
     def test_casting_application_and_shared_invitation(self):
         from datetime import date, timedelta
         today=date.today()
@@ -616,18 +693,18 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"1","note":"duplicate"})[0],409)
         self.assertIn("Private casting note",self.a.request("/castings/1")[1])
         self.assertNotIn("Private casting note",self.c.request("/castings/1")[1])
-        self.assertEqual(self.c.request("/castings/1/applications/1/invite",{"revision":"1"})[0],404)
+        self.assertEqual(self.c.request("/castings/1/applications/1/invite",{"revision":"1","app_revision":"1"})[0],404)
         self.assertEqual(self.a.request("/castings/1/edit",dict(casting,revision="1",role_1="",count_1=""))[0],409)
         self.assertEqual(self.c.request("/castings/1/apply",{"role":"Модель","revision":"1","note":"Second candidate"})[0],200)
-        self.assertEqual(self.a.request("/castings/1/applications/1/invite",{"revision":"1"})[0],200)
-        self.assertEqual(self.a.request("/castings/1/applications/2/invite",{"revision":"1"})[0],409)
+        self.assertEqual(self.a.request("/castings/1/applications/1/invite",{"revision":"1","app_revision":"1"})[0],200)
+        self.assertEqual(self.a.request("/castings/1/applications/2/invite",{"revision":"1","app_revision":"1"})[0],409)
         self.assertEqual(self.a.request("/castings/1/edit",dict(casting,revision="1",role_1="",count_1=""))[0],409)
         self.assertIn("На согласовании",self.b.request("/shoots/1")[1])
         self.assertEqual(self.c.request("/shoots/1")[0],404)
         self.assertEqual(self.a.request("/shoots/1/transition",{"revision":"1","action":"accept"})[0],403)
         self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"decline","note":"Test refusal"})[0],200)
         # Decline releases one slot; another candidate can be invited.
-        self.assertEqual(self.a.request("/castings/1/applications/2/invite",{"revision":"1"})[0],200)
+        self.assertEqual(self.a.request("/castings/1/applications/2/invite",{"revision":"1","app_revision":"1"})[0],200)
         self.assertEqual(self.c.request("/shoots/2/transition",{"revision":"1","action":"accept"})[0],200)
         self.assertIn("Подтверждена",self.a.request("/calendar")[1])
         self.assertIn("Synthetic casting",self.c.request("/castings/applications")[1])
@@ -654,9 +731,9 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.a.request("/castings/1/edit",dict(data,revision="1",title="Revised casting"))[0],200)
         self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"1","note":"Stale"})[0],409)
         self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"2","note":"Fresh"})[0],200)
-        self.assertEqual(self.b.request("/castings/1/withdraw",{})[0],200)
-        self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"2","note":"Second try"})[0],200)
-        self.assertEqual(self.a.request("/castings/1/applications/1/reject",{})[0],200)
+        self.assertEqual(self.b.request("/castings/1/withdraw",{"app_revision":"1"})[0],200)
+        self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"2","app_revision":"2","note":"Second try"})[0],200)
+        self.assertEqual(self.a.request("/castings/1/applications/1/reject",{"app_revision":"3"})[0],200)
         self.assertIn("Отклонен",self.b.request("/castings/1")[1])
         self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"2"})[0],409)
 
@@ -674,7 +751,7 @@ class PilotTests(unittest.TestCase):
         barrier=threading.Barrier(2)
         def invite(client,application):
             barrier.wait(timeout=5)
-            return client.request(f"/castings/1/applications/{application}/invite",{"revision":"1"})[0]
+            return client.request(f"/castings/1/applications/{application}/invite",{"revision":"1","app_revision":"1"})[0]
         with ThreadPoolExecutor(max_workers=2) as pool:
             jobs=[pool.submit(invite,self.a,1),pool.submit(invite,second_owner,2)]
             self.assertEqual(sorted(job.result() for job in jobs),[200,409])
@@ -759,7 +836,7 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.b.request("/people/1/block",{"confirm":"1"})[0],200)
         self.assertEqual(self.b.request("/castings/1")[0],404)
         self.assertNotIn("Blocked casting",self.b.request("/castings")[1])
-        self.assertEqual(self.a.request("/castings/1/applications/1/invite",{"revision":"1"})[0],403)
+        self.assertEqual(self.a.request("/castings/1/applications/1/invite",{"revision":"1","app_revision":"1"})[0],403)
         self.assertEqual(self.b.request("/portfolio/1")[0],404)
         self.assertEqual(self.b.request("/portfolio/images/1")[0],404)
         self.assertEqual(self.c.request("/portfolio/1")[0],200)

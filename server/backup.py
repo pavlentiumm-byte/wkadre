@@ -9,7 +9,7 @@ from pathlib import Path
 
 REQUIRED_TABLES={"users","sessions","login_attempts","shoots","history","messages","favorites",
                  "professional_details","services","portfolio_projects","portfolio_images",
-                 "castings","casting_roles","casting_applications","dialogs","dialog_messages",
+                 "castings","casting_roles","casting_applications","casting_assessments","dialogs","dialog_messages",
                  "blocked_users","notifications","reports","teams","team_members","team_tasks",
                  "team_references","team_messages","appearance","recovery_codes","availability_slots","completion_attestations","shoot_reviews","review_reports","locations","location_favorites","shoot_location_options","inspiration_posts"}
 

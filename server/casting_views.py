@@ -49,6 +49,84 @@ class CastingViews:
             return f'Съемка: {STATES[row["shoot_status"]]}'
         return castings.STATUSES[row["status"]]
 
+    def owner_applications(self,cid):
+        return self.db.execute("""SELECT a.*,u.name applicant_name,u.city,u.specialties,u.role current_role,u.tfp,u.rate,
+            s.status shoot_status,COALESCE(n.stage,'review') assessment_stage,COALESCE(n.notes,'') assessment_notes
+            FROM casting_applications a JOIN users u ON u.id=a.applicant
+            LEFT JOIN shoots s ON s.id=a.shoot_id LEFT JOIN casting_assessments n ON n.application_id=a.id
+            WHERE a.casting_id=? ORDER BY a.id DESC""",(cid,)).fetchall()
+
+    def compare_candidates(self,c,query):
+        uid=self.user["id"]
+        if c["owner"]!=uid:
+            raise Problem(404,"Кастинг не найден.")
+        eligible=[a for a in self.owner_applications(c["id"]) if a["status"]=="applied" and not com.blocked(self.db,uid,a["applicant"])]
+        options=[("","Не выбран")]+[(a["id"],a["applicant_name"]+" · "+a["role"]) for a in eligible]
+        chosen=[query.get(f"candidate_{i}","") for i in range(1,5)]
+        ids=[int(v) for v in chosen if re.fullmatch(r"[0-9]{1,18}",v)]
+        if any(v and not re.fullmatch(r"[0-9]{1,18}",v) for v in chosen) or (ids and len(ids)!=len(set(ids))):
+            raise Problem(400,"Выбери от двух до четырех разных кандидатов.")
+        eligible_by_id={a["id"]:a for a in eligible}
+        if any(i not in eligible_by_id for i in ids):
+            raise Problem(404,"Кандидат недоступен для этого кастинга.")
+        if ids and not 2<=len(ids)<=4:
+            raise Problem(400,"Выбери от двух до четырех разных кандидатов.")
+        fields="".join(select(f"candidate_{i}",f"Кандидат {i}",options,chosen[i-1]) for i in range(1,5))
+        body=f'<p><a class="pilot-secondary" href="/castings/{c["id"]}">Вернуться к откликам</a></p><p>Сравниваем только активные отклики и открытые данные профилей. Выбор кандидата для сравнения не отправляет приглашение и не резервирует место.</p><form class="pilot-filters" action="/castings/{c["id"]}/compare" method="get">{fields}<button class="primary">Сравнить</button></form>'
+        cards=[]
+        for aid in ids:
+            a=eligible_by_id[aid]
+            info=profiles.get_details(self.db,a["applicant"],a["current_role"])
+            labels=profiles.fields_for(a["current_role"])
+            public_details="".join(f'<dt>{esc(labels[k][0])}</dt><dd>{esc(v)}</dd>' for k,v in info.items() if k in labels and k in ("height","experience","genres","turnaround","techniques","hair_services","direction","video_genres"))
+            rate=f'{a["rate"]} ₽/час' if a["rate"] is not None else "Цена обсуждается"
+            portfolio=self.db.execute("SELECT COUNT(*) FROM portfolio_projects WHERE user_id=?",(a["applicant"],)).fetchone()[0]
+            cards.append(f'<article class="pilot-panel pilot-candidate-compare"><span class="tag">{esc(a["role"])} · {esc(castings.ASSESSMENTS[a["assessment_stage"]])}</span><h2>{esc(a["applicant_name"])}</h2><dl class="pilot-terms"><dt>Город</dt><dd>{esc(a["city"] or "Не указан")}</dd><dt>Специализация</dt><dd>{esc(a["specialties"] or "Не указана")}</dd><dt>Цена</dt><dd>{esc(rate)}</dd><dt>TFP</dt><dd>{"Да" if a["tfp"] else "Не указано"}</dd><dt>Серий портфолио</dt><dd>{portfolio}</dd>{public_details}</dl><a class="pilot-secondary" href="/people/{a["applicant"]}">Открыть профиль</a></article>')
+        self.page("Сравнение кандидатов",body+('<div class="pilot-compare-grid">'+"".join(cards)+'</div>' if cards else '<p>Выбери активных кандидатов для сравнения.</p>'))
+
+    def casting_pipeline(self,c,query):
+        uid=self.user["id"]
+        cid=c["id"]
+        apps=self.owner_applications(cid)
+        capacity=castings.roles_for(self.db,cid)
+        reserved=castings.reserved(self.db,cid)
+        slots=castings.open_slots(self.db,cid)
+        actual=castings.open_for_applications(c)
+        role=query.get("candidate_role","")
+        status=query.get("candidate_status","")
+        stage=query.get("candidate_stage","")
+        if (role and role not in ROLES) or (status and status not in castings.STATUSES) or (stage and stage not in castings.ASSESSMENTS):
+            raise Problem(400,"Некорректный фильтр откликов.")
+        stats="".join(f'<article class="pilot-summary-card"><h3>{esc(r)}</h3><p>Откликов на рассмотрении: {sum(a["role"]==r and a["status"]=="applied" for a in apps)}</p><p>Мест: {capacity[r]} · Зарезервировано: {reserved.get(r,0)} · Свободно: {slots[r]}</p></article>' for r in capacity)
+        filters=select("candidate_role","Роль",[("","Все")]+[(r,r) for r in ROLES],role)+select("candidate_status","Статус отклика",[("","Все")]+list(castings.STATUSES.items()),status)+select("candidate_stage","Личная пометка",[("","Все")]+list(castings.ASSESSMENTS.items()),stage)
+        body=f'<section class="pilot-panel"><h2>Работа с откликами</h2><p>Только для организатора. Личные пометки и заметки не видны кандидатам, не влияют на рейтинг и не резервируют места.</p><div class="pilot-summary-grid">{stats}</div><p><a class="primary" href="/castings/{cid}/compare">Сравнить кандидатов</a></p><form class="pilot-filters" method="get" action="/castings/{cid}">{filters}<button class="primary">Фильтровать отклики</button><a class="pilot-secondary" href="/castings/{cid}">Сбросить</a></form>'
+        count=0
+        for app in apps:
+            if role and app["role"]!=role or status and app["status"]!=status or stage and app["assessment_stage"]!=stage:
+                continue
+            count+=1
+            aid=app["id"]
+            blocked=com.blocked(self.db,uid,app["applicant"])
+            person=f'<a href="/people/{app["applicant"]}">{esc(app["applicant_name"])}</a>' if not blocked else esc(app["applicant_name"])+" · Профиль недоступен"
+            body+=f'<article class="pilot-service pilot-applicant-card"><h3>{person}</h3><p>{esc(app["role"])} · {esc(self.casting_application_label(app))}</p><p class="pilot-text">{esc(app["note"])}</p>'
+            if app["status"]=="applied":
+                if not blocked:
+                    assessment=select("stage","Моя пометка",list(castings.ASSESSMENTS.items()),app["assessment_stage"])+field("notes","Мои заметки (приватно, без личных сведений)",app["assessment_notes"],kind="textarea",limit=1000)
+                    hidden=f'<input type="hidden" name="app_revision" value="{app["revision"]}"><input type="hidden" name="revision" value="{c["revision"]}">'
+                    body+='<div class="pilot-assessment"><span class="tag">Только организатор</span>'+self.form(f"/castings/{cid}/applications/{aid}/review",hidden+assessment,"Сохранить пометку")+'</div>'
+                    if actual and slots.get(app["role"],0)>0:
+                        body+=self.form(f"/castings/{cid}/applications/{aid}/invite",hidden,"Предложить съемку")
+                # Existing application may be closed even after blocking; no new contact is created.
+                body+=self.form(f"/castings/{cid}/applications/{aid}/reject",f'<input type="hidden" name="app_revision" value="{app["revision"]}">',"Отклонить отклик")
+            if app["shoot_id"]:
+                body+=f'<a class="pilot-secondary" href="/shoots/{app["shoot_id"]}">Открыть карточку съемки</a>'
+            if app["status"] not in ("applied","withdrawn") and app["assessment_notes"]:
+                body+=f'<p class="pilot-muted">Прежняя личная пометка: {esc(castings.ASSESSMENTS[app["assessment_stage"]])}</p><p class="pilot-text">{esc(app["assessment_notes"])}</p>'
+            body+='</article>'
+        if not count:
+            body+='<p>Нет откликов по выбранному фильтру.</p>'
+        return body+"</section>"
+
     def casting_get(self,path,query):
         uid=self.user["id"]
         if path in ("/castings","/castings/mine","/castings/applications"):
@@ -86,6 +164,18 @@ class CastingViews:
         if path=="/castings/new":
             self.page("Создать кастинг",'<div class="pilot-panel">'+self.form("/castings/new",self.casting_form(),"Опубликовать кастинг")+'</div>')
             return True
+        if match:=re.fullmatch(r"/castings/([0-9]{1,18})/(compare|copy)",path):
+            c=self.casting_row(int(match[1]))
+            if c["owner"]!=uid:
+                raise Problem(404,"Кастинг не найден.")
+            if match[2]=="compare":
+                self.compare_candidates(c,query)
+            else:
+                t=json.loads(c["terms"])
+                t["title"]=("Копия · "+t["title"])[:100]
+                t["date"]=t["time"]=""
+                self.page("Копия кастинга",'<section class="pilot-panel"><p>Только условия и роли. Старые даты, отклики и приглашения не копируются. Проверь новые условия перед публикацией.</p>'+self.form("/castings/new",self.casting_form(t,castings.roles_for(self.db,c["id"])),"Опубликовать кастинг")+'</section>')
+            return True
         if match:=re.fullmatch(r"/castings/([0-9]{1,18})(/edit)?",path):
             c=self.casting_row(int(match[1]))
             owner=c["owner"]==uid
@@ -104,37 +194,25 @@ class CastingViews:
             status="Открыт" if actual else "Закрыт"
             body=f'<div class="pilot-panel"><span class="tag">{status}</span><p>Организатор: <a href="/people/{c["owner"]}">{esc(c["owner_name"])}</a></p><p>Отклики до {esc(c["deadline"])}</p><dl class="pilot-terms">{desc}</dl><h3>Свободные места</h3><ul>'+''.join(f'<li>{esc(r)}: {n}</li>' for r,n in slots.items())+'</ul></div>'
             if owner:
-                body+=f'<div class="pilot-panel"><a class="pilot-secondary" href="/castings/{c["id"]}/edit">Изменить объявление</a>'
+                body+=f'<div class="pilot-panel"><a class="pilot-secondary" href="/castings/{c["id"]}/edit">Изменить объявление</a> <a class="pilot-secondary" href="/castings/{c["id"]}/copy">Создать копию кастинга</a>'
                 if c["status"]=="open":
                     body+=self.form(f'/castings/{c["id"]}/state',f'<input type="hidden" name="revision" value="{c["revision"]}"><input type="hidden" name="state" value="closed">',"Закрыть набор")
                 elif c["deadline"]>=date.today().isoformat():
                     body+=self.form(f'/castings/{c["id"]}/state',f'<input type="hidden" name="revision" value="{c["revision"]}"><input type="hidden" name="state" value="open">',"Открыть набор")
-                body+='</div><div class="pilot-panel"><h2>Отклики</h2>'
-                apps=self.db.execute("""SELECT a.*,u.name applicant_name,s.status shoot_status FROM casting_applications a
-                    JOIN users u ON u.id=a.applicant LEFT JOIN shoots s ON s.id=a.shoot_id WHERE a.casting_id=? ORDER BY a.id DESC""",(c["id"],)).fetchall()
-                for app in apps:
-                    body+=f'<article class="pilot-service"><h3><a href="/people/{app["applicant"]}">{esc(app["applicant_name"])}</a></h3><p>{esc(app["role"])} · {esc(self.casting_application_label(app))}</p><p class="pilot-text">{esc(app["note"])}</p>'
-                    if app["status"]=="applied":
-                        if actual and slots.get(app["role"],0)>0 and not com.blocked(self.db,uid,app["applicant"]):
-                            body+=self.form(f'/castings/{c["id"]}/applications/{app["id"]}/invite',f'<input type="hidden" name="revision" value="{c["revision"]}">',"Предложить съемку")
-                        body+=self.form(f'/castings/{c["id"]}/applications/{app["id"]}/reject',"","Отклонить отклик")
-                    if app["shoot_id"]:
-                        body+=f'<a class="pilot-secondary" href="/shoots/{app["shoot_id"]}">Открыть карточку съемки</a>'
-                    body+='</article>'
-                body+=('</div>' if apps else '<p>Откликов пока нет.</p></div>')
+                body+="</div>"+self.casting_pipeline(c,query)
             else:
                 app=self.db.execute("""SELECT a.*,s.status shoot_status FROM casting_applications a
                     LEFT JOIN shoots s ON s.id=a.shoot_id WHERE a.casting_id=? AND a.applicant=?""",(c["id"],uid)).fetchone()
                 if app:
                     body+=f'<div class="pilot-panel"><h2>Мой отклик</h2><p>{esc(app["role"])} · {esc(self.casting_application_label(app))}</p><p>{esc(app["note"])}</p>'
                     if app["status"]=="applied":
-                        body+=self.form(f'/castings/{c["id"]}/withdraw',"","Отозвать отклик")
+                        body+=self.form(f'/castings/{c["id"]}/withdraw',f'<input type="hidden" name="app_revision" value="{app["revision"]}">',"Отозвать отклик")
                     if app["shoot_id"]:
                         body+=f'<a class="primary" href="/shoots/{app["shoot_id"]}">Открыть карточку съемки</a>'
                     body+='</div>'
                 if actual and (not app or app["status"]=="withdrawn") and any(n>0 for n in slots.values()):
                     options=[(r,r) for r,n in slots.items() if n>0]
-                    body+='<div class="pilot-panel"><h2>Откликнуться</h2>'+self.form(f'/castings/{c["id"]}/apply',f'<input type="hidden" name="revision" value="{c["revision"]}">'+select("role","Роль",options,self.user["role"])+field("note","Почему ты подходишь",kind="textarea",limit=1000),"Отправить отклик")+'</div>'
+                    body+='<div class="pilot-panel"><h2>Откликнуться</h2>'+self.form(f'/castings/{c["id"]}/apply',f'<input type="hidden" name="revision" value="{c["revision"]}"><input type="hidden" name="app_revision" value="{app["revision"] if app else 0}">'+select("role","Роль",options,self.user["role"])+field("note","Почему ты подходишь",kind="textarea",limit=1000),"Отправить отклик")+'</div>'
             self.page(t["title"],body)
             return True
         return False
@@ -188,7 +266,10 @@ class CastingViews:
                 if action=="withdraw":
                     if not app or app["status"]!="applied":
                         raise Problem(409,"Этот отклик нельзя отозвать.")
-                    self.db.execute("UPDATE casting_applications SET status='withdrawn',updated_at=? WHERE id=?",(now,app["id"]))
+                    if f.get("app_revision")!=str(app["revision"]):
+                        raise Problem(409,"Отклик изменился. Обнови страницу.")
+                    self.db.execute("UPDATE casting_applications SET status='withdrawn',revision=revision+1,updated_at=? WHERE id=?",(now,app["id"]))
+                    self.db.execute("DELETE FROM casting_assessments WHERE application_id=?",(app["id"],))
                     com.notify(self.db,c["owner"],uid,"casting_withdrawn","Отклик отозван",f"/castings/{cid}",now)
                 else:
                     if com.blocked(self.db,uid,c["owner"]):
@@ -200,16 +281,18 @@ class CastingViews:
                         raise Problem(409,"Набор завершен или места закончились.")
                     if app and app["status"]!="withdrawn":
                         raise Problem(409,"Ты уже откликнулся на этот кастинг.")
+                    if app and f.get("app_revision")!=str(app["revision"]):
+                        raise Problem(409,"Отклик изменился. Обнови страницу.")
                     note=profiles.valid_text(f.get("note",""),"Комментарий",1000)
                     if app:
-                        self.db.execute("UPDATE casting_applications SET role=?,note=?,status='applied',updated_at=? WHERE id=?",(role,note,now,app["id"]))
+                        self.db.execute("UPDATE casting_applications SET role=?,note=?,status='applied',revision=revision+1,updated_at=? WHERE id=?",(role,note,now,app["id"]))
                     else:
                         self.db.execute("INSERT INTO casting_applications(casting_id,applicant,role,note,status,created_at,updated_at) VALUES (?,?,?,?,'applied',?,?)",(cid,uid,role,note,now,now))
                     com.notify(self.db,c["owner"],uid,"casting_application","Новый отклик на кастинг",f"/castings/{cid}",now)
             self.db.commit()
             self.redirect(f"/castings/{cid}")
             return True
-        if match:=re.fullmatch(r"/castings/([0-9]{1,18})/applications/([0-9]{1,18})/(invite|reject)",path):
+        if match:=re.fullmatch(r"/castings/([0-9]{1,18})/applications/([0-9]{1,18})/(invite|reject|review)",path):
             cid,aid,action=int(match[1]),int(match[2]),match[3]
             self.db.execute("BEGIN IMMEDIATE")
             c=self.casting_row(cid)
@@ -218,9 +301,26 @@ class CastingViews:
             app=self.db.execute("SELECT * FROM casting_applications WHERE id=? AND casting_id=?",(aid,cid)).fetchone()
             if not app or app["status"]!="applied":
                 raise Problem(409,"Отклик уже обработан или недоступен.")
+            if f.get("app_revision")!=str(app["revision"]):
+                raise Problem(409,"Отклик изменился. Обнови страницу.")
             now=int(time.time())
+            if action=="review":
+                if com.blocked(self.db,uid,app["applicant"]):
+                    raise Problem(403,"Новые пометки для этого отклика недоступны.")
+                if f.get("revision")!=str(c["revision"]):
+                    raise Problem(409,"Условия кастинга изменились. Обнови страницу.")
+                stage=f.get("stage","")
+                if stage not in castings.ASSESSMENTS:
+                    raise Problem(400,"Выбери допустимую личную пометку.")
+                notes=profiles.valid_text(f.get("notes",""),"Заметки",1000)
+                self.db.execute("""INSERT INTO casting_assessments VALUES(?,?,?,?)
+                    ON CONFLICT(application_id) DO UPDATE SET stage=excluded.stage,notes=excluded.notes,updated_at=excluded.updated_at""",(aid,stage,notes,now))
+                self.db.execute("UPDATE casting_applications SET revision=revision+1 WHERE id=?",(aid,))
+                self.db.commit()
+                self.redirect(f"/castings/{cid}")
+                return True
             if action=="reject":
-                self.db.execute("UPDATE casting_applications SET status='rejected',updated_at=? WHERE id=?",(now,aid))
+                self.db.execute("UPDATE casting_applications SET status='rejected',revision=revision+1,updated_at=? WHERE id=?",(now,aid))
                 com.notify(self.db,app["applicant"],uid,"casting_rejected","Отклик отклонен",f"/castings/{cid}",now)
                 self.db.commit()
                 self.redirect(f"/castings/{cid}")
@@ -238,7 +338,7 @@ class CastingViews:
             sid=cursor.lastrowid
             self.add_history(sid,"created",1,"Приглашение по кастингу",{},now)
             com.notify(self.db,app["applicant"],uid,"shoot_invite","Приглашение на съемку по кастингу",f"/shoots/{sid}",now)
-            self.db.execute("UPDATE casting_applications SET status='invited',shoot_id=?,updated_at=? WHERE id=?",(sid,now,aid))
+            self.db.execute("UPDATE casting_applications SET status='invited',shoot_id=?,revision=revision+1,updated_at=? WHERE id=?",(sid,now,aid))
             self.db.commit()
             self.redirect(f"/shoots/{sid}")
             return True

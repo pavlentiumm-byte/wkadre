@@ -101,6 +101,7 @@ def init_db(path):
         db.executescript(SCHEMA)
         db.executescript(profiles.SCHEMA)
         db.executescript(castings.SCHEMA)
+        castings.migrate(db)
         db.executescript(com.SCHEMA)
         db.executescript(teams.SCHEMA)
         db.executescript(design.SCHEMA)
