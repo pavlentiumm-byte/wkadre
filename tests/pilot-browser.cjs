@@ -143,6 +143,15 @@ async function run(){
   if(shotDir){fs.mkdirSync(shotDir,{recursive:true});await a.screenshot({path:path.join(shotDir,'desktop-profile.png'),fullPage:true});}
   // Casting -> applicant -> actual invitation, not a simulated accept.
   await a.goto(new URL('/castings/new',base).href);
+  await a.locator('[name=template]').selectOption('catalog');
+  await a.getByRole('button',{name:'Выбрать шаблон'}).click();
+  assert.equal(await a.locator('[name=title]').inputValue(),'Каталожная съемка');
+  assert.equal(await a.locator('[name=date]').inputValue(),'');
+  assert.equal(await a.locator('[name=price_unit]').inputValue(),'shift');
+  await a.locator('[name=template]').selectOption('');
+  await a.getByRole('button',{name:'Выбрать шаблон'}).click();
+  assert.equal(await a.locator('[name=title]').inputValue(),'');
+
   const future=new Date(Date.now()+10*86400000).toISOString().slice(0,10);
   const deadline=new Date(Date.now()+5*86400000).toISOString().slice(0,10);
   const castValues={title:'Synthetic casting',concept:'Studio editorial',date:future,time:'12:00',city:'Test city',location:'Synthetic Studio',duration:'60',deadline,count_1:'1'};

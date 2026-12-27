@@ -20,7 +20,8 @@ from server.availability import AvailabilityViews
 from server.reviews import ReviewViews
 from server.locations import LocationViews
 from server.inspiration import InspirationViews
-from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
+from server import briefs
+from server.common import normalize_terms, Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
 from server.casting_views import CastingViews
 from server.communication_views import CommunicationViews
@@ -28,7 +29,7 @@ from server.team_views import TeamViews
 from server.design import DesignViews
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_BODY = 24_000
+MAX_BODY = 80_000
 SESSION_TTL = 7 * 86400
 STATIC = {p.name for p in ROOT.iterdir() if p.is_file() and p.suffix in (".js", ".css")} | {"index.html"}
 SCHEMA = """
@@ -372,7 +373,24 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
             p=self.db.execute("SELECT id,name,role,city FROM users WHERE id=? AND id!=?",(int(match[1]),self.user["id"])).fetchone()
             if not p or com.blocked(self.db,self.user["id"],p["id"]):
                 raise Problem(404,"Профиль не найден.")
-            self.page("Предложить съемку",'<div class="pilot-panel"><p>Получатель: '+esc(p["name"])+'</p>'+self.form(f'/people/{p["id"]}/invite',self.terms_form({"role":p["role"],"city":p["city"],"duration":"60","currency":"RUB","format":"discuss"}),"Отправить предложение")+'</div>')
+            path=f'/people/{p["id"]}/invite'
+            key=query.get("template","")
+            t={"role":p["role"],"city":p["city"],"duration":"60","currency":"RUB","format":"discuss"}
+            t.update(briefs.template_values(key))
+            previous=self.db.execute("SELECT id,terms FROM shoots WHERE organizer=? ORDER BY updated_at DESC,id DESC LIMIT 10",(self.user["id"],)).fetchall()
+            copied=query.get("copy","")
+            if copied:
+                if key or not re.fullmatch(r"[0-9]{1,18}",copied):
+                    raise Problem(400,"Выбери один способ подготовки брифа.")
+                source=self.db.execute("SELECT terms FROM shoots WHERE organizer=? AND id=?",(self.user["id"],int(copied))).fetchone()
+                if not source:
+                    raise Problem(404,"Исходный бриф не найден.")
+                t.update(briefs.safe_copy_values(json.loads(source["terms"])))
+            copy_form=""
+            if previous:
+                options=[("","Выбрать")] + [(r["id"],"Бриф №"+str(r["id"])) for r in previous]
+                copy_form=f'<form class="pilot-filters" action="{path}" method="get">'+select("copy","Настройки своего прошлого брифа",options,copied)+'<button class="pilot-secondary">Перенести настройки</button></form><p class="pilot-muted">Переносятся только формат, длительность, валюта и единица оплаты. Без старых участников, текста, места, суммы и дат.</p>'
+            self.page("Предложить съемку",'<div class="pilot-panel"><p>Получатель: '+esc(p["name"])+'</p>'+briefs.template_picker(path,key)+copy_form+self.form(path,self.terms_form(t),"Отправить предложение")+'</div>')
             return
         if path in ("/shoots","/calendar"):
             rows=self.db.execute("SELECT s.*, a.name organizer_name, b.name recipient_name FROM shoots s JOIN users a ON a.id=s.organizer JOIN users b ON b.id=s.recipient WHERE organizer=? OR recipient=? ORDER BY updated_at DESC,id DESC",(self.user["id"],self.user["id"])).fetchall()
@@ -398,14 +416,7 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
         raise Problem(404,"Страница не найдена.")
 
     def terms_form(self,t):
-        out=""
-        for k in ("title","concept","date","time","city","location","role","duration"):
-            out+=field(k,LABELS[k],t.get(k,""),"textarea" if k=="concept" else k if k in ("date","time") else "text",True,FIELDS[k])
-        out+=select("format","Формат",list(FORMATS.items()),t.get("format","discuss"))
-        out+=field("amount","Бюджет (для оплаты)",t.get("amount",""),limit=20)+select("currency","Валюта",[(c,c) for c in ("RUB","USD","EUR")],t.get("currency","RUB"))
-        for k in ("requirements","comment"):
-            out+=field(k,LABELS[k],t.get(k,""),"textarea",limit=FIELDS[k])
-        return out
+        return briefs.brief_fields(t)
 
     def shoot(self,id):
         row=self.db.execute("SELECT s.*,a.name organizer_name,b.name recipient_name FROM shoots s JOIN users a ON a.id=s.organizer JOIN users b ON b.id=s.recipient WHERE s.id=? AND (organizer=? OR recipient=?)",(id,self.user["id"],self.user["id"])).fetchone()
@@ -415,7 +426,7 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
 
     def shoot_page(self,s):
         t=json.loads(s["terms"])
-        desc=''.join(f'<dt>{esc(LABELS[k])}</dt><dd>{esc(FORMATS.get(v,v) if k=="format" else v)}</dd>' for k,v in t.items() if k!="title" and v)
+        desc=briefs.terms_description(t)
         actions=""
         organizer=s["organizer"]==self.user["id"]
         restricted=com.blocked(self.db,s["organizer"],s["recipient"])
@@ -444,7 +455,11 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
             actions+=self.form(f'/shoots/{s["id"]}/transition',inner,label)
         history=self.db.execute("SELECT h.*,u.name FROM history h JOIN users u ON u.id=h.actor WHERE shoot_id=? ORDER BY h.id DESC",(s["id"],)).fetchall()
         names={"created":"Предложение отправлено","accept":"Принято","decline":"Отклонено","cancel":"Отменено","withdraw":"Участие отменено получателем","complete":"Завершено","edit":"Условия изменены","reapproval":"Нужно повторное согласование"}
-        events=''.join(f'<li>{esc(names.get(h["action"],h["action"]))} · {esc(h["name"])} · версия {h["revision"]}'+(f'<p>{esc(h["note"])}</p>' if h["note"] else '')+'</li>' for h in history)
+        events=""
+        for h in history:
+            changes=json.loads(h["details"])
+            diff="".join(f'<li>{esc(LABELS.get(k,k))}: {esc(briefs.display_value(k,v.get("from","")) or "Не указано")} → {esc(briefs.display_value(k,v.get("to","")) or "Не указано")}</li>' for k,v in changes.items() if isinstance(v,dict))
+            events+=f'<li>{esc(names.get(h["action"],h["action"]))} · {esc(h["name"])} · версия {h["revision"]}'+(f'<p>{esc(h["note"])}</p>' if h["note"] else '')+('<details><summary>Что изменилось</summary><ul>'+diff+'</ul></details>' if diff else '')+'</li>'
         messages=self.db.execute("SELECT m.*,u.name FROM messages m JOIN users u ON u.id=m.sender WHERE shoot_id=? ORDER BY m.id DESC LIMIT 100",(s["id"],)).fetchall()
         bubbles=''.join(f'<div class="pilot-message"><strong>{esc(m["name"])}</strong><p>{esc(m["body"])}</p></div>' for m in reversed(messages))
         chat=self.form(f'/shoots/{s["id"]}/message',field("body","Сообщение",kind="textarea",required=True,limit=2000),"Отправить сообщение") if not restricted else "<p>Новые сообщения недоступны из-за блокировки. История сохранена.</p>"
@@ -553,7 +568,7 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
                 raise Problem(409,"Условия изменились. Обнови карточку и проверь актуальную версию.")
             is_organizer=uid==s["organizer"]
             rev=s["revision"]+1
-            old_terms=json.loads(s["terms"])
+            old_terms=normalize_terms(json.loads(s["terms"]))
             if match[2]=="edit":
                 if not is_organizer or restricted or s["status"] not in ("pending","confirmed"):
                     raise Problem(403,"Изменять условия может только организатор.")

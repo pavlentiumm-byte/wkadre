@@ -9,13 +9,22 @@ STATES = {"pending": "На согласовании", "confirmed": "Подтве
 FIELDS = {"title": 100, "concept": 2000, "date": 10, "time": 5, "city": 100, "location": 250,
           "role": 100, "amount": 20, "currency": 3, "format": 12, "duration": 4,
           "requirements": 2000, "comment": 2000}
+FIELDS.update({"price_unit":12,"organizer_deliverable":1000,"recipient_deliverable":1000,
+               "delivery_date":10,"usage":1000})
+PRICE_UNITS={"":"Не указано","shoot":"За съемку","hour":"За час","shift":"За смену","package":"За пакет"}
 LABELS = {"title": "Название", "concept": "Идея", "date": "Дата", "time": "Время", "city": "Город",
           "location": "Место", "role": "Роль участника", "format": "Формат", "amount": "Бюджет",
           "currency": "Валюта", "duration": "Длительность, мин.", "requirements": "Требования",
-          "comment": "Комментарий"}
+          "comment": "Комментарий", "price_unit":"Единица оплаты",
+          "organizer_deliverable":"Что передает организатор", "recipient_deliverable":"Что передает участник",
+          "delivery_date":"Срок передачи результата", "usage":"Условия использования / публикации"}
 
 def esc(value):
     return html.escape(str(value if value is not None else ""), quote=True)
+
+def normalize_terms(terms):
+    """Read old JSON without inventing new agreed terms."""
+    return {k:terms.get(k,"") for k in FIELDS}
 
 def validate_terms(form):
     terms = {}
@@ -38,11 +47,23 @@ def validate_terms(form):
         raise ValueError("Длительность должна быть от 15 до 1440 минут.")
     if terms["format"] not in FORMATS or terms["currency"] not in ("RUB", "USD", "EUR"):
         raise ValueError("Укажи формат сотрудничества и валюту.")
+    if terms["price_unit"] not in PRICE_UNITS:
+        raise ValueError("Укажи допустимую единицу оплаты.")
+    if terms["delivery_date"]:
+        try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",terms["delivery_date"]):
+                raise ValueError()
+            due=date.fromisoformat(terms["delivery_date"])
+            if not date.fromisoformat(terms["date"]) <= due <= date(2100,12,31):
+                raise ValueError()
+        except ValueError:
+            raise ValueError("Срок передачи должен быть не раньше даты съемки.") from None
     if terms["format"] == "paid":
         if not re.fullmatch(r"\d{1,9}(\.\d{1,2})?", terms["amount"]) or float(terms["amount"]) <= 0:
             raise ValueError("Введи положительную сумму.")
     else:
         terms["amount"] = ""
+        terms["price_unit"] = ""
     return terms
 
 

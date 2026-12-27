@@ -71,6 +71,73 @@ class PilotTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
 
+    def test_brief_templates_safe_copy_and_legacy_terms(self):
+        import json
+        for key in ("tfp","commercial","fashion","catalog","beauty"):
+            status,page=self.a.request("/people/2/invite?template="+key)
+            self.assertEqual(status,200)
+            self.assertIn('name="delivery_date"',page)
+            self.assertIn('name="date" type="date" value=""',page)
+            self.assertIn('name="location" type="text" value=""',page)
+        self.assertEqual(self.a.request("/castings/new?template=bad")[0],400)
+        self.assertIn("Каталожная съемка",self.a.request("/castings/new?template=catalog")[1])
+        self.assertEqual(self.a.request("/people/2/invite?template=unknown")[0],400)
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM shoots").fetchone()[0],0)
+        terms=dict(self.terms,format="paid",amount="5000",price_unit="hour",
+                   organizer_deliverable="Private organizer deliverable",recipient_deliverable="Retouched files",
+                   delivery_date=(date.today()+timedelta(days=25)).isoformat(),usage="<Private usage>")
+        self.assertEqual(self.a.request("/people/2/invite",dict(terms,price_unit="bad"))[0],400)
+        self.assertEqual(self.a.request("/people/2/invite",dict(terms,delivery_date="2020-01-01"))[0],400)
+        self.assertEqual(self.a.request("/people/2/invite",terms)[0],200)
+        page=self.b.request("/shoots/1")[1]
+        self.assertIn("За час",page)
+        self.assertIn("&lt;Private usage&gt;",page)
+        self.assertEqual(self.c.request("/shoots/1")[0],404)
+        status,page=self.a.request("/people/3/invite?copy=1")
+        self.assertEqual(status,200)
+        self.assertIn('<option value="hour" selected>',page)
+        for private in (terms["organizer_deliverable"],terms["location"],terms["date"],terms["amount"],terms["recipient_deliverable"]):
+            self.assertNotIn(private,page)
+        self.assertEqual(self.b.request("/people/3/invite?copy=1")[0],404)
+        self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"accept"})[0],200)
+        self.assertEqual(self.a.request("/shoots/1/edit",dict(terms,revision="2",usage="New conditions"))[0],200)
+        page=self.b.request("/shoots/1")[1]
+        self.assertIn("Нужно повторное согласование",page)
+        self.assertIn("New conditions",page)
+        self.assertIn("&lt;Private usage&gt;",page)
+        self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"2","action":"accept"})[0],409)
+        # Simulate JSON from a pre-brief server; saving unchanged legacy values must not reapprove.
+        self.assertEqual(self.a.request("/people/3/invite",self.terms)[0],200)
+        self.assertEqual(self.c.request("/shoots/2/transition",{"revision":"1","action":"accept"})[0],200)
+        with connect(self.db) as db:
+            db.execute("UPDATE shoots SET terms=? WHERE id=2",(json.dumps(self.terms),))
+        self.assertEqual(self.a.request("/shoots/2/edit",dict(self.terms,revision="2"))[0],200)
+        with connect(self.db) as db:
+            self.assertEqual(tuple(db.execute("SELECT status,revision FROM shoots WHERE id=2").fetchone()),("confirmed",2))
+        self.assertEqual(self.a.request("/shoots/2/edit",dict(self.terms,revision="2",organizer_deliverable="New delivery"))[0],200)
+        self.assertIn("На согласовании",self.c.request("/shoots/2")[1])
+
+    def test_casting_brief_copies_to_invited_shoot_and_stays_independent(self):
+        deadline=(date.today()+timedelta(days=10)).isoformat()
+        terms=dict(self.terms,format="paid",amount="4000",price_unit="package",
+                   organizer_deliverable="Four looks",recipient_deliverable="Product photos",usage="Catalog only",
+                   delivery_date=(date.today()+timedelta(days=25)).isoformat(),
+                   deadline=deadline,role_1="Модель",count_1="1")
+        self.assertEqual(self.a.request("/castings/new",terms)[0],200)
+        self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"1"})[0],200)
+        self.assertEqual(self.a.request("/castings/1/applications/1/invite",{"revision":"1","app_revision":"1"})[0],200)
+        self.assertIn("За пакет",self.b.request("/shoots/1")[1])
+        self.assertIn("Catalog only",self.b.request("/shoots/1")[1])
+        self.assertEqual(self.a.request("/castings/1/edit",dict(terms,revision="1",usage="New public brief"))[0],200)
+        self.assertNotIn("New public brief",self.b.request("/shoots/1")[1])
+        self.assertIn("Catalog only",self.b.request("/shoots/1")[1])
+        self.assertNotIn(terms["delivery_date"],self.a.request("/castings/1/copy")[1])
+        from server.accounts import own_export
+        with connect(self.db) as db:
+            self.assertIn("Catalog only",own_export(db,1)["my_organized_shoots"][0]["terms"])
+            self.assertEqual(own_export(db,3)["my_organized_shoots"],[])
+
     def test_recipient_can_withdraw_confirmed_shoot_even_after_block(self):
         day=(date.today()+timedelta(days=10)).isoformat()
         terms=dict(self.terms,date=day,time="10:00",duration="60")

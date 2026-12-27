@@ -3,7 +3,7 @@ import json
 import re
 import time
 from datetime import date
-from server import profiles, castings, communication as com
+from server import profiles, castings, briefs, communication as com
 from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms
 
 class CastingViews:
@@ -15,14 +15,7 @@ class CastingViews:
 
     def casting_form(self,terms=None,roles=None,deadline=""):
         t=terms or {"format":"discuss","currency":"RUB","duration":"60"}
-        # Reuse the proven shoot form validation. Candidate role is chosen through slot rows.
-        out=""
-        for k in ("title","concept","date","time","city","location","duration"):
-            out+=field(k,LABELS[k],t.get(k,""),"textarea" if k=="concept" else k if k in ("date","time") else "text",True,FIELDS[k])
-        out+=field("deadline","Срок подачи заявок",deadline,"date",True)
-        out+=select("format","Формат",list(FORMATS.items()),t.get("format","discuss"))
-        out+=field("amount","Бюджет на участника (для оплаты)",t.get("amount",""),limit=20)+select("currency","Валюта",[(c,c) for c in ("RUB","USD","EUR")],t.get("currency","RUB"))
-        out+=field("requirements","Требования к участникам",t.get("requirements",""),"textarea",limit=2000)+field("comment","Комментарии",t.get("comment",""),"textarea",limit=2000)
+        out=briefs.brief_fields(t,casting=True,deadline=deadline)
         pairs=list((roles or {}).items())
         out+='<h3>Кого ищем</h3><p>До четырех разных профессий, от 1 до 10 мест в каждой.</p>'
         for i in range(1,5):
@@ -162,7 +155,9 @@ class CastingViews:
             self.page("Мои объявления" if path.endswith("/mine") else "Кастинги и поиск команды",links+filters+'<div class="pilot-list">'+("".join(cards) or '<p class="empty">Пока нет подходящих объявлений.</p>')+'</div>')
             return True
         if path=="/castings/new":
-            self.page("Создать кастинг",'<div class="pilot-panel">'+self.form("/castings/new",self.casting_form(),"Опубликовать кастинг")+'</div>')
+            key=query.get("template","")
+            values={"format":"discuss","currency":"RUB","duration":"60",**briefs.template_values(key)}
+            self.page("Создать кастинг",'<div class="pilot-panel">'+briefs.template_picker(path,key)+self.form("/castings/new",self.casting_form(values),"Опубликовать кастинг")+'</div>')
             return True
         if match:=re.fullmatch(r"/castings/([0-9]{1,18})/(compare|copy)",path):
             c=self.casting_row(int(match[1]))
@@ -173,8 +168,8 @@ class CastingViews:
             else:
                 t=json.loads(c["terms"])
                 t["title"]=("Копия · "+t["title"])[:100]
-                t["date"]=t["time"]=""
-                self.page("Копия кастинга",'<section class="pilot-panel"><p>Только условия и роли. Старые даты, отклики и приглашения не копируются. Проверь новые условия перед публикацией.</p>'+self.form("/castings/new",self.casting_form(t,castings.roles_for(self.db,c["id"])),"Опубликовать кастинг")+'</section>')
+                t["date"]=t["time"]=t["delivery_date"]=t["location"]=t["comment"]=""
+                self.page("Копия кастинга",'<section class="pilot-panel"><p>Только условия и роли. Старые даты, место, комментарий, отклики и приглашения не копируются. Остальные условия были открытыми в исходном объявлении. Проверь новый текст и сумму перед публикацией.</p>'+self.form("/castings/new",self.casting_form(t,castings.roles_for(self.db,c["id"])),"Опубликовать кастинг")+'</section>')
             return True
         if match:=re.fullmatch(r"/castings/([0-9]{1,18})(/edit)?",path):
             c=self.casting_row(int(match[1]))
@@ -190,7 +185,7 @@ class CastingViews:
             t=json.loads(c["terms"])
             slots=castings.open_slots(self.db,c["id"])
             actual=castings.open_for_applications(c)
-            desc=''.join(f'<dt>{esc(LABELS[k])}</dt><dd>{esc(FORMATS[v] if k=="format" else v)}</dd>' for k,v in t.items() if k!="title" and v)
+            desc=briefs.terms_description(t)
             status="Открыт" if actual else "Закрыт"
             body=f'<div class="pilot-panel"><span class="tag">{status}</span><p>Организатор: <a href="/people/{c["owner"]}">{esc(c["owner_name"])}</a></p><p>Отклики до {esc(c["deadline"])}</p><dl class="pilot-terms">{desc}</dl><h3>Свободные места</h3><ul>'+''.join(f'<li>{esc(r)}: {n}</li>' for r,n in slots.items())+'</ul></div>'
             if owner:
