@@ -372,11 +372,36 @@ async function run(){
       assert.ok(await c.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),`overflow on ${route} at ${width}`);
     }
   }
+  // Role-specific homepage and private profile checklist in four independent sessions.
+  const brand=await makePage({width:768,height:840});
+  await register(brand,'testbrand','Test Brand','Бренд');
+  for(const [page,label] of [[a,'Собрать команду'],[b,'Найти съемку'],[c,'Подходящие съемки'],[brand,'Разместить кастинг']]){
+    if(page===c){await c.goto(new URL('/profile',base).href);const pf=c.locator('form[action="/profile"]');await pf.locator('[name=role]').selectOption('Визажист');await pf.getByRole('button',{name:'Сохранить',exact:true}).click();}
+    await page.goto(base);
+    assert.equal(await page.locator('.pilot-hero').getByRole('link',{name:label,exact:true}).count(),1);
+    assert.match(await page.locator('main').innerText(),/Требует внимания/);
+    assert.match(await page.locator('main').innerText(),/Подготовь профиль/);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'role dashboard width');
+  }
+  // Recipient can explicitly withdraw a confirmed agreement, even without private reasons.
+  await a.goto(new URL('/people/2/invite',base).href);
+  for(const [name,value] of Object.entries({...values,title:'Synthetic cancellation test',date:new Date(Date.now()+31*86400000).toISOString().slice(0,10)}))await a.locator('[name='+name+']').fill(value);
+  await a.locator('[name=format]').selectOption('tfp');
+  await a.getByRole('button',{name:'Отправить предложение'}).click();
+  await a.waitForURL('**/shoots/4');
+  const cancelShoot=a.url();
+  await b.goto(cancelShoot);
+  await b.getByRole('button',{name:'Принять',exact:true}).click();
+  await b.locator('[name=confirm_withdraw]').check();
+  await b.getByRole('button',{name:'Отменить мое участие'}).click();
+  assert.match(await b.locator('main').innerText(),/Отменена/);
+  await a.reload();
+  assert.match(await a.locator('main').innerText(),/Участие отменено получателем/);
   // Original static demo remains accessible and loads its JS.
   await c.goto(new URL('/demo/',base).href);
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
-  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, location shortlist and reapproval, opt-in inspiration, intermediate widths, unchanged demo');
+  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, location shortlist and reapproval, opt-in inspiration, intermediate widths, four role dashboards, recipient withdrawal, unchanged demo');
  } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});

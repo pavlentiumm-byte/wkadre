@@ -21,6 +21,7 @@ DEMO_USERS=(
     ("demo_style","Демо · Стилист","Стилист","Editorial, fashion",2500,1),
     ("demo_makeup","Демо · Визажист","Визажист","Портрет, коммерция",2200,0),
     ("demo_studio","Демо · Автор локации","Другое","Студийный свет",None,0),
+    ("demo_brand","Демо · Бренд","Бренд","Fashion, e-com",None,0),
 )
 CITY="Санкт-Петербург"
 
@@ -61,8 +62,9 @@ def create_demo(path):
                     VALUES(?,?,?,?,?,?,?,?,?,?)""",(username,password_hash(password),name,role,CITY,specialties,
                         "Вымышленный тестовый профиль для знакомства с ВКадре. Не реальный специалист.",tfp,rate,now))
                 ids[username]=cursor.lastrowid
-            photo,model,style,makeup,studio=[ids[u[0]] for u in DEMO_USERS]
+            photo,model,style,makeup,studio,brand=[ids[u[0]] for u in DEMO_USERS]
             db.execute("INSERT INTO professional_details VALUES(?,?,?)",(model,"Модель",json.dumps({"height":"176","experience":"2"})))
+            db.execute("INSERT INTO professional_details VALUES(?,?,?)",(brand,"Бренд",json.dumps({"industry":"Синтетический fashion","cooperation":"Тестовый e-com"})))
             db.execute("INSERT INTO professional_details VALUES(?,?,?)",(photo,"Фотограф",json.dumps({"turnaround":"7","genres":"Fashion, портрет"})))
             db.execute("INSERT INTO services(user_id,title,description,price,duration,created_at) VALUES(?,?,?,?,?,?)",(photo,"Демо · Портретная съемка","Условная услуга, не реальное предложение.",3000,60,now))
             project=db.execute("INSERT INTO portfolio_projects(user_id,title,description,credits,project_kind,created_at) VALUES(?,?,?,?,?,?)",
@@ -84,6 +86,9 @@ def create_demo(path):
             cterms=dict(terms,title="Демо · Кастинг на editorial",date=day(7),role="Стилист")
             cid=db.execute("INSERT INTO castings(owner,terms,deadline,status,created_at,updated_at) VALUES(?,?,?,'open',?,?)",(photo,json.dumps(cterms,ensure_ascii=False),day(5),now,now)).lastrowid
             db.executemany("INSERT INTO casting_roles(casting_id,role,capacity) VALUES(?,?,?)",[(cid,"Стилист",1),(cid,"Визажист",1)])
+            bterms=dict(terms,title="Демо · Брендовый e-com",concept="Тестовый бренд собирает команду для вымышленного каталога.",date=day(10),role="Фотограф",format="paid",amount="3000")
+            bid=db.execute("INSERT INTO castings(owner,terms,deadline,status,created_at,updated_at) VALUES(?,?,?,'open',?,?)",(brand,json.dumps(bterms,ensure_ascii=False),day(8),now,now)).lastrowid
+            db.executemany("INSERT INTO casting_roles(casting_id,role,capacity) VALUES(?,?,?)",[(bid,"Фотограф",1),(bid,"Модель",2),(bid,"Визажист",1)])
             db.execute("""INSERT INTO locations(owner,title,kind,city,area,light,equipment,description,hourly_rate,min_minutes,status,created_at,updated_at)
                 VALUES(?,?,?,?,?,?,?,?,?,?,'active',?,?)""",(studio,"Демо · Студия «Форма»","studio",CITY,"Вымышленная локация","mixed","Условная циклорама, софтбокс","Только пример, не существует и не бронируется.",1500,60,now,now))
             tid=db.execute("INSERT INTO teams(owner,title,brief,status,created_at,updated_at) VALUES(?,?,?,'active',?,?)",

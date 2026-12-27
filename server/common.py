@@ -34,7 +34,7 @@ def validate_terms(form):
         raise ValueError("Укажи корректную дату.") from None
     if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", terms["time"]):
         raise ValueError("Укажи корректное время.")
-    if not terms["duration"].isdigit() or not 15 <= int(terms["duration"]) <= 1440:
+    if not re.fullmatch(r"[0-9]{1,4}",terms["duration"]) or not 15 <= int(terms["duration"]) <= 1440:
         raise ValueError("Длительность должна быть от 15 до 1440 минут.")
     if terms["format"] not in FORMATS or terms["currency"] not in ("RUB", "USD", "EUR"):
         raise ValueError("Укажи формат сотрудничества и валюту.")

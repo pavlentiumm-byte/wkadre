@@ -1,9 +1,10 @@
 """Appearance preferences and dashboard view using real pilot data."""
 from __future__ import annotations
-from datetime import date
+from datetime import date, datetime
 import json
-from server import communication as com, castings
-from server.common import Problem, esc, select
+from urllib.parse import urlencode
+from server import communication as com, castings, reviews, profiles
+from server.common import Problem, esc, select, FORMATS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS appearance (
@@ -43,23 +44,120 @@ def nav_icon(route):
     }
     return '<svg aria-hidden="true" focusable="false" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+paths[route]+'</svg>'
 
-def landing_hero(authenticated):
-    actions='<a class="pilot-hero-button" href="/catalog">Найти специалиста</a><a class="pilot-hero-secondary" href="/teams/new">Создать проект</a>' if authenticated else '<a class="pilot-hero-button" href="#pilot-auth">Создать аккаунт</a><a class="pilot-hero-secondary" href="/demo/">Посмотреть демоверсию</a>'
-    return f'''<section class="pilot-hero"><div><span class="pilot-hero-kicker">ВКАДРЕ / ТВОРЧЕСКОЕ СООБЩЕСТВО</span><h1>Твои люди.<br>Твои съемки.</h1><p>Найди специалиста, собери команду и преврати идею в съемку.</p><div class="pilot-hero-actions">{actions}</div></div><div class="pilot-hero-images" aria-hidden="true"><img src="/demo/assets/demo/team-1.jpg" alt="" width="240" height="300"><img src="/demo/assets/demo/team-2.jpg" alt="" width="240" height="300"><span>Демоиллюстрации для оформления</span></div></section>'''
+def role_links(user):
+    city=user["city"].strip()
+    catalog="/catalog?"+urlencode({"sort":"recommended",**({"city":city} if city else {})})
+    casting="/castings?"+urlencode({"role":user["role"],**({"city":city} if city else {})})
+    role=user["role"]
+    if role=="Фотограф":
+        return ("Собрать команду",catalog,"Создать кастинг","/castings/new","Найди специалистов, собери проект и согласуй детали съемки.")
+    if role in ("Бренд","Агентство"):
+        return ("Разместить кастинг","/castings/new","Подобрать специалистов",catalog,"Подбери команду под задачу, сравни отклики и организуй кампанию.")
+    if role=="Модель":
+        return ("Найти съемку",casting,"Мои отклики","/castings/applications","Найди подходящие съемки и проверь условия до согласия.")
+    if role in ("Визажист","Стилист","Видеограф"):
+        return ("Подходящие съемки",casting,"Мои услуги","/services","Подбери проекты, обозначь свои условия и спланируй занятость.")
+    return ("Найти специалистов",catalog,"Мое портфолио","/portfolio","Найди коллег и покажи свое творчество.")
+
+def landing_hero(authenticated,user=None):
+    if authenticated and user:
+        primary,destination,secondary,other,description=role_links(user)
+        actions=f'<a class="pilot-hero-button" href="{esc(destination)}">{esc(primary)}</a><a class="pilot-hero-secondary" href="{esc(other)}">{esc(secondary)}</a>'
+        kicker="ВКАДРЕ / "+user["role"].upper()
+    else:
+        actions='<a class="pilot-hero-button" href="#pilot-auth">Создать аккаунт</a><a class="pilot-hero-secondary" href="/demo/">Посмотреть демоверсию</a>'
+        description="Найди специалиста, собери команду и преврати идею в съемку."
+        kicker="ВКАДРЕ / ТВОРЧЕСКОЕ СООБЩЕСТВО"
+    return f'''<section class="pilot-hero"><div><span class="pilot-hero-kicker">{esc(kicker)}</span><h1>Твои люди.<br>Твои съемки.</h1><p>{esc(description)}</p><div class="pilot-hero-actions">{actions}</div></div><div class="pilot-hero-images" aria-hidden="true"><img src="/demo/assets/demo/team-1.jpg" alt="" width="240" height="300"><img src="/demo/assets/demo/team-2.jpg" alt="" width="240" height="300"><span>Демоиллюстрации для оформления</span></div></section>'''
+
+def profile_checklist(db,user):
+    uid=user["id"]
+    role=user["role"]
+    details=profiles.get_details(db,uid,role)
+    steps=[("Город и специализация",bool(user["city"].strip() and user["specialties"].strip()),"/profile#profile-basics","Укажи рабочий город и направления.")]
+    if role in ("Бренд","Агентство"):
+        steps.append(("Описание и направление",bool(user["bio"].strip() and details),"/profile#professional-details","Расскажи о типах проектов и сотрудничестве."))
+        steps.append(("Первый кастинг",bool(db.execute("SELECT 1 FROM castings WHERE owner=? LIMIT 1",(uid,)).fetchone()),"/castings/new","Опиши задачу и необходимые роли."))
+    else:
+        image=bool(db.execute("SELECT 1 FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id WHERE p.user_id=? LIMIT 1",(uid,)).fetchone())
+        steps.append(("Портфолио",image,"/portfolio","Добавь собственный условный пример работы."))
+        terms=bool(user["tfp"] or user["rate"] is not None or db.execute("SELECT 1 FROM services WHERE user_id=? LIMIT 1",(uid,)).fetchone())
+        steps.append(("Формат работы",terms,"/profile#profile-basics","Укажи готовность к TFP, ориентир цены или обсуди услуги."))
+        free=bool(db.execute("SELECT 1 FROM availability_slots WHERE user_id=? AND kind='free' AND ends>? LIMIT 1",(uid,datetime.now().isoformat(timespec="minutes"))).fetchone())
+        steps.append(("Доступность по желанию",free,"/calendar#availability","Укажи свободные часы, если хочешь появляться в поиске по дате."))
+    completed=sum(bool(s[1]) for s in steps)
+    items="".join(f'<li class="pilot-checklist-item"><span class="pilot-checklist-status" aria-label="{"Готово" if done else "Можно добавить"}">{"✓" if done else "○"}</span><div><a href="{href}">{esc(label)}</a><p>{esc(text)}</p></div><span class="tag">{"Готово" if done else "По желанию"}</span></li>' for label,done,href,text in steps)
+    return f'<section class="pilot-panel pilot-checklist" aria-label="Подсказки по профилю"><div class="pilot-section-heading"><h2>Подготовь профиль</h2><span class="tag">{completed} из {len(steps)}</span></div><p>Это личные подсказки, не рейтинг. Они не влияют на видимость профиля.</p><ul>{items}</ul></section>'
+
+def next_actions(db,user):
+    uid=user["id"]
+    blocked=com.excluded_people(db,uid)
+    result=[]
+    # Pending incoming invitations are already the caller's own agreement.
+    for s in db.execute("SELECT id,terms FROM shoots WHERE recipient=? AND status='pending' ORDER BY updated_at DESC,id DESC LIMIT 10",(uid,)):
+        result.append(("Входящее предложение",json.loads(s["terms"])["title"],"Посмотреть условия",f'/shoots/{s["id"]}'))
+    # Existing shared shoots: recipient confirms conclusion, then each participant can review.
+    for s in db.execute("SELECT * FROM shoots WHERE (organizer=? OR recipient=?) AND status='completed' ORDER BY updated_at DESC,id DESC",(uid,uid)):
+        peer=s["organizer"] if s["recipient"]==uid else s["recipient"]
+        if peer in blocked or not reviews.ended(s):
+            continue
+        att=reviews.attest(db,s["id"])
+        title=json.loads(s["terms"])["title"]
+        if uid==s["recipient"] and (att is None or att[0]=="disputed"):
+            result.append(("Подтверди завершение",title,"Открыть съемку",f'/shoots/{s["id"]}'))
+        elif reviews.can_review(db,s) and not db.execute("SELECT 1 FROM shoot_reviews WHERE shoot_id=? AND author=?",(s["id"],uid)).fetchone():
+            result.append(("Можно оставить отзыв",title,"Открыть съемку",f'/shoots/{s["id"]}'))
+    # Owner sees only applicants for their own castings. Blocked applicants are not actionable.
+    for c in db.execute("SELECT id,terms FROM castings WHERE owner=? ORDER BY updated_at DESC,id DESC",(uid,)):
+        count=sum(1 for a in db.execute("SELECT applicant FROM casting_applications WHERE casting_id=? AND status='applied'",(c["id"],)) if a[0] not in blocked)
+        if count:
+            result.append((f"Отклики на рассмотрении: {count}",json.loads(c["terms"])["title"],"Посмотреть отклики",f'/castings/{c["id"]}'))
+    for t in db.execute("""SELECT t.id,t.title FROM teams t JOIN team_members m ON m.team_id=t.id
+        WHERE m.person=? AND m.status='pending' AND t.status='active' ORDER BY t.updated_at DESC,t.id DESC""",(uid,)):
+        result.append(("Приглашение в команду",t["title"],"Открыть проект",f'/teams/{t["id"]}'))
+    return result[:4]
+
+def relevant_castings(db,user):
+    uid=user["id"]; role=user["role"]
+    city=user["city"].strip().casefold()
+    blocked=com.excluded_people(db,uid)
+    items=[]
+    for c in db.execute("SELECT c.* FROM castings c WHERE c.status='open' AND c.owner!=? ORDER BY c.updated_at DESC,c.id DESC",(uid,)):
+        if c["owner"] in blocked or not castings.open_for_applications(c) or castings.open_slots(db,c["id"]).get(role,0)<=0:
+            continue
+        t=json.loads(c["terms"])
+        if city and city not in t["city"].casefold():
+            continue
+        a=db.execute("SELECT status FROM casting_applications WHERE casting_id=? AND applicant=?",(c["id"],uid)).fetchone()
+        if a and a[0]!="withdrawn":
+            continue
+        items.append((c,t))
+        if len(items)==3:
+            break
+    return items
 
 class DesignViews:
     def dashboard(self):
         uid=self.user["id"]
-        blocked=com.excluded_people(self.db,uid)
+        role=self.user["role"]
         links='<div class="pilot-shortcuts"><a href="/shoots">◇ Мои съемки</a><a href="/calendar">▦ Календарь</a><a href="/teams">♧ Команды</a><a href="/favorites">♡ Избранное</a><a href="/catalog?sort=recommended">Подобрать команду</a><a href="/locations">Студии и локации</a><a href="/inspiration">Вдохновение</a></div>'
+        actions=''.join(f'<article class="pilot-summary-card"><span class="tag">{esc(kind)}</span><h3>{esc(title)}</h3><a class="pilot-secondary" href="{esc(path)}">{esc(cta)}</a></article>' for kind,title,cta,path in next_actions(self.db,self.user))
+        attention='<section class="pilot-dashboard-section"><div class="pilot-section-heading"><h2>Требует внимания</h2><a href="/notifications">Уведомления</a></div><div class="pilot-summary-grid">'+(actions or '<article class="pilot-summary-card"><h3>Нет задач, требующих ответа</h3><p>Новые приглашения, отклики и запросы на подтверждение появятся здесь.</p></article>')+'</div></section>'
         active_cards=[]
-        for c in self.db.execute("SELECT c.*,u.name owner_name FROM castings c JOIN users u ON u.id=c.owner WHERE c.status='open' ORDER BY c.updated_at DESC,c.id DESC LIMIT 100"):
-            if c["owner"] in blocked or not castings.open_for_applications(c) or not any(n>0 for n in castings.open_slots(self.db,c["id"]).values()):
-                continue
-            t=json.loads(c["terms"])
-            active_cards.append(f'<article class="pilot-summary-card"><span class="tag">{esc(t["city"])}</span><h3>{esc(t["title"])}</h3><p>{esc(t["date"])} · Отклики до {esc(c["deadline"])}</p><a class="pilot-secondary" href="/castings/{c["id"]}">Подробнее</a></article>')
-            if len(active_cards)==3:
-                break
+        if role in ("Бренд","Агентство"):
+            title="Мои кастинги"
+            cast_href="/castings/mine"
+            for c in self.db.execute("SELECT * FROM castings WHERE owner=? ORDER BY updated_at DESC,id DESC LIMIT 3",(uid,)):
+                t=json.loads(c["terms"])
+                status="Набор открыт" if castings.open_for_applications(c) else "Набор закрыт"
+                active_cards.append(f'<article class="pilot-summary-card"><span class="tag">{status}</span><h3>{esc(t["title"])}</h3><p>{esc(t["date"])} · {esc(t["city"])}</p><a class="pilot-secondary" href="/castings/{c["id"]}">Управлять кастингом</a></article>')
+            empty='<article class="pilot-summary-card"><h3>Первый кастинг</h3><p>Опиши задачу, сроки и нужные профессии.</p><a class="pilot-secondary" href="/castings/new">Разместить кастинг</a></article>'
+        else:
+            title="Подходящие кастинги"
+            cast_href="/castings?"+urlencode({"role":role,**({"city":self.user["city"]} if self.user["city"].strip() else {})})
+            for c,t in relevant_castings(self.db,self.user):
+                active_cards.append(f'<article class="pilot-summary-card"><span class="tag">{esc(role)} · {esc(FORMATS[t["format"]])}</span><h3>{esc(t["title"])}</h3><p>{esc(t["city"])} · {esc(t["date"])} · до {esc(c["deadline"])}</p><a class="pilot-secondary" href="/castings/{c["id"]}">Подробнее</a></article>')
+            empty='<article class="pilot-summary-card"><h3>Пока нет подходящих кастингов</h3><p>По твоей профессии и городу либо с уже поданным откликом. Можно просмотреть остальные объявления.</p><a class="pilot-secondary" href="/castings">Все кастинги</a></article>'
         upcoming=[]
         for row in self.db.execute("SELECT * FROM shoots WHERE (organizer=? OR recipient=?) AND status='confirmed'",(uid,uid)):
             t=json.loads(row["terms"])
@@ -69,9 +167,9 @@ class DesignViews:
         shoots=''.join(f'<article class="pilot-summary-card"><span class="tag">Подтверждена</span><h3>{esc(t["title"])}</h3><p>{esc(d)} · {esc(tm)} · {esc(t["city"])}</p><a class="pilot-secondary" href="/shoots/{sid}">Открыть съемку</a></article>' for d,tm,sid,t in upcoming[:2])
         notifications=self.db.execute("SELECT label,path FROM notifications WHERE recipient=? AND read_at IS NULL ORDER BY id DESC LIMIT 2",(uid,)).fetchall()
         activity='<section class="pilot-dashboard-section"><div class="pilot-section-heading"><h2>Новое для тебя</h2><a href="/notifications">Все уведомления</a></div><div class="pilot-summary-grid">'+''.join(f'<article class="pilot-summary-card"><p>{esc(n["label"])}</p><a class="pilot-secondary" href="{esc(n["path"])}">Открыть</a></article>' for n in notifications)+'</div></section>' if notifications else ""
-        cast_content="".join(active_cards) or '<article class="pilot-summary-card"><h3>Пока нет открытых кастингов</h3><p>Начни свой проект и пригласи специалистов.</p><a class="pilot-secondary" href="/castings/new">Создать кастинг</a></article>'
+        cast_content="".join(active_cards) or empty
         shoot_content=shoots or '<article class="pilot-summary-card"><h3>Нет предстоящих съемок</h3><p>Предложение можно отправить прямо из профиля другого специалиста.</p><a class="pilot-secondary" href="/catalog">Открыть каталог</a></article>'
-        self.page("Главная",landing_hero(True)+links+activity+'<section class="pilot-dashboard-section"><div class="pilot-section-heading"><h2>Ближайшие съемки</h2><a href="/calendar">Календарь</a></div><div class="pilot-summary-grid">'+shoot_content+'</div></section><section class="pilot-dashboard-section"><div class="pilot-section-heading"><h2>Актуальные кастинги</h2><a href="/castings">Все кастинги</a></div><div class="pilot-summary-grid">'+cast_content+'</div></section>')
+        self.page("Главная",landing_hero(True,self.user)+attention+'<section class="pilot-dashboard-section"><div class="pilot-section-heading"><h2>'+esc(title)+'</h2><a href="'+esc(cast_href)+'">Смотреть все</a></div><div class="pilot-summary-grid">'+cast_content+'</div></section><section class="pilot-dashboard-section"><div class="pilot-section-heading"><h2>Ближайшие съемки</h2><a href="/calendar">Календарь</a></div><div class="pilot-summary-grid">'+shoot_content+'</div></section>'+profile_checklist(self.db,self.user)+links+activity)
 
     def design_post(self,path,f):
         if path!="/settings/appearance":

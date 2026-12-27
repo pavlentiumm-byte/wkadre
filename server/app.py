@@ -349,7 +349,7 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
             profile = field("name","Псевдоним",u["name"],required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES],u["role"])+field("city","Город",u["city"],limit=100)+field("specialties","Жанры и специализация",u["specialties"],limit=200)+field("bio","О себе",u["bio"],"textarea",limit=2000)+field("rate","Стоимость в ₽/час",u["rate"] if u["rate"] is not None else "",limit=9)+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if u["tfp"] else ""}> Готовность к TFP</label>'
             details=profiles.get_details(self.db,u["id"],u["role"])
             detail_form=''.join(field("detail_"+k,label,details.get(k,""),limit=limit) for k,(label,limit,bounds) in profiles.fields_for(u["role"]).items())
-            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a> <a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a> <a class="pilot-secondary" href="/calendar#availability">Моя доступность</a> <a class="pilot-secondary" href="/locations/mine">Мои локации</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>'+self.received_reviews(u["id"]))
+            self.page("Мой профиль",design.profile_checklist(self.db,u)+'<div class="pilot-panel" id="profile-basics">'+self.form("/profile",profile)+'</div><div class="pilot-panel" id="professional-details"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a> <a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a> <a class="pilot-secondary" href="/calendar#availability">Моя доступность</a> <a class="pilot-secondary" href="/locations/mine">Мои локации</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>'+self.received_reviews(u["id"]))
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})", path):
             p = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id=?", (int(match[1]),)).fetchone()
@@ -430,15 +430,19 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
                 actions+=f'<a class="pilot-secondary" href="/shoots/{s["id"]}/edit">Изменить условия</a>'
         if s["status"]=="confirmed" and organizer and not restricted:
             opts.append(("complete","Завершить съемку",False))
+        if s["status"]=="confirmed" and not organizer:
+            opts.append(("withdraw","Отменить мое участие",False))
         for action,label,reason in opts:
             inner=f'<input type="hidden" name="revision" value="{s["revision"]}"><input type="hidden" name="action" value="{action}">'
             if action=="accept" and conflicted:
                 inner+='<label><input type="checkbox" name="conflict_confirm" value="1" required> Я проверил пересечение и могу принять съемку</label>'
-            if reason:
-                inner+=field("note","Причина",required=True,limit=1000)
+            if action=="withdraw":
+                inner+='<p>Это отменит именно эту договоренность, освободит время и уведомит организатора. Личные подробности не нужны.</p>'+field("note","Комментарий (необязательно)",limit=1000)+'<label><input type="checkbox" name="confirm_withdraw" value="1" required> Подтверждаю отмену моего участия</label>'
+            elif reason:
+                inner+=field("note","Причина (можно нейтрально: не могу участвовать)",required=True,limit=1000)
             actions+=self.form(f'/shoots/{s["id"]}/transition',inner,label)
         history=self.db.execute("SELECT h.*,u.name FROM history h JOIN users u ON u.id=h.actor WHERE shoot_id=? ORDER BY h.id DESC",(s["id"],)).fetchall()
-        names={"created":"Предложение отправлено","accept":"Принято","decline":"Отклонено","cancel":"Отменено","complete":"Завершено","edit":"Условия изменены","reapproval":"Нужно повторное согласование"}
+        names={"created":"Предложение отправлено","accept":"Принято","decline":"Отклонено","cancel":"Отменено","withdraw":"Участие отменено получателем","complete":"Завершено","edit":"Условия изменены","reapproval":"Нужно повторное согласование"}
         events=''.join(f'<li>{esc(names.get(h["action"],h["action"]))} · {esc(h["name"])} · версия {h["revision"]}'+(f'<p>{esc(h["note"])}</p>' if h["note"] else '')+'</li>' for h in history)
         messages=self.db.execute("SELECT m.*,u.name FROM messages m JOIN users u ON u.id=m.sender WHERE shoot_id=? ORDER BY m.id DESC LIMIT 100",(s["id"],)).fetchall()
         bubbles=''.join(f'<div class="pilot-message"><strong>{esc(m["name"])}</strong><p>{esc(m["body"])}</p></div>' for m in reversed(messages))
@@ -565,18 +569,22 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
                 com.notify(self.db,peer,uid,"shoot_changed","Нужно повторное согласование" if reapproval else "Условия съемки изменены",f"/shoots/{sid}",now)
             else:
                 action=f.get("action","")
-                allowed={"accept":(False,("pending",),"confirmed"),"decline":(False,("pending",),"cancelled"),"cancel":(True,("pending","confirmed"),"cancelled"),"complete":(True,("confirmed",),"completed")}
+                allowed={"accept":(False,("pending",),"confirmed"),"decline":(False,("pending",),"cancelled"),"withdraw":(False,("confirmed",),"cancelled"),"cancel":(True,("pending","confirmed"),"cancelled"),"complete":(True,("confirmed",),"completed")}
                 rule=allowed.get(action)
-                if not rule or rule[0]!=is_organizer or s["status"] not in rule[1] or (restricted and action not in ("decline","cancel")):
+                if not rule or rule[0]!=is_organizer or s["status"] not in rule[1] or (restricted and action not in ("decline","cancel","withdraw")):
                     raise Problem(403,"Это действие недоступно для твоей роли или текущего статуса.")
                 if action=="accept" and availability.conflict(self.db,uid,old_terms,sid) and f.get("conflict_confirm")!="1":
                     raise Problem(409,"В твоем календаре есть пересечение. Открой карточку, проверь расписание и подтверди решение.")
+                if action=="withdraw" and f.get("confirm_withdraw")!="1":
+                    raise Problem(400,"Подтверди отмену своего участия.")
                 note=f.get("note","").strip()
+                if action=="withdraw" and not note:
+                    note="Не могу участвовать."
                 if len(note)>1000 or (action in ("decline","cancel") and not note):
                     raise Problem(400,"Укажи причину до 1000 символов.")
                 self.db.execute("UPDATE shoots SET status=?,revision=?,updated_at=? WHERE id=?",(rule[2],rev,now,sid))
                 self.add_history(sid,action,rev,note,{},now)
-                com.notify(self.db,peer,uid,"shoot_closed" if action in ("decline","cancel") else "shoot_status",{"accept":"Съемка подтверждена","decline":"Предложение отклонено","cancel":"Съемка отменена","complete":"Съемка завершена"}[action],f"/shoots/{sid}",now)
+                com.notify(self.db,peer,uid,"shoot_closed" if action in ("decline","cancel","withdraw") else "shoot_status",{"accept":"Съемка подтверждена","decline":"Предложение отклонено","cancel":"Съемка отменена","withdraw":"Участник отменил участие","complete":"Съемка завершена"}[action],f"/shoots/{sid}",now)
             self.db.commit()
             self.redirect(f"/shoots/{sid}")
             return

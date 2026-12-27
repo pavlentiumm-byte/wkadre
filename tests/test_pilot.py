@@ -71,6 +71,79 @@ class PilotTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
 
+    def test_recipient_can_withdraw_confirmed_shoot_even_after_block(self):
+        day=(date.today()+timedelta(days=10)).isoformat()
+        terms=dict(self.terms,date=day,time="10:00",duration="60")
+        self.assertEqual(self.b.request("/availability",{"day":day,"clock":"10:00","duration":"90","kind":"free"})[0],200)
+        self.assertEqual(self.a.request("/people/2/invite",terms)[0],200)
+        self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"accept"})[0],200)
+        self.assertIn("Отменить мое участие",self.b.request("/shoots/1")[1])
+        self.assertNotIn("Отменить мое участие",self.a.request("/shoots/1")[1])
+        search="/catalog?"+urllib.parse.urlencode({"available_date":day,"available_time":"10:00","available_duration":"60"})
+        self.assertNotIn("Bob test",self.c.request(search)[1])
+        form={"revision":"2","action":"withdraw","confirm_withdraw":"1"}
+        self.assertEqual(self.c.request("/shoots/1/transition",form)[0],404)
+        self.assertEqual(self.a.request("/shoots/1/transition",form)[0],403)
+        self.assertEqual(self.b.request("/shoots/1/transition",dict(form,revision="1"))[0],409)
+        self.assertEqual(self.b.request("/shoots/1/transition",dict(form,confirm_withdraw=""))[0],400)
+        self.assertEqual(self.b.request("/shoots/1/transition",form,csrf=False)[0],403)
+        self.assertEqual(self.b.request("/people/1/block",{"confirm":"1"})[0],200)
+        self.assertEqual(self.b.request("/shoots/1/transition",form)[0],200)
+        page=self.a.request("/shoots/1")[1]
+        self.assertIn("Участие отменено получателем",page)
+        self.assertIn("Не могу участвовать.",page)
+        self.assertIn("Отменена",page)
+        self.assertIn("Участник отменил участие",self.a.request("/notifications")[1])
+        self.assertNotIn("Test shoot",self.b.request("/calendar")[1])
+        self.assertIn("Bob test",self.c.request(search)[1])
+        self.assertEqual(self.a.request("/shoots/1/review",{"rating":"5","body":"Test","publish":"1"})[0],403)
+
+    def test_role_dashboard_is_personal_and_actionable(self):
+        day=(date.today()+timedelta(days=10)).isoformat()
+        deadline=(date.today()+timedelta(days=5)).isoformat()
+        brand=Client(self.base)
+        self.assertEqual(brand.register("brand","Brand test","Бренд")[0],200)
+        for client,role,name,city in [
+            (self.a,"Фотограф","Alice test","Test City"),
+            (self.b,"Модель","Bob test","Test City"),
+            (self.c,"Визажист","Eve test","Test City"),
+            (brand,"Бренд","Brand test","Test City")]:
+            self.assertEqual(client.request("/profile",dict(name=name,role=role,city=city,specialties="Fashion",bio="",rate="",tfp=""))[0],200)
+        casting=dict(self.terms,title="Model opportunity",city="Test City",date=day,deadline=deadline,role_1="Модель",count_1="1")
+        self.assertEqual(brand.request("/castings/new",casting)[0],200)
+        self.assertEqual(brand.request("/castings/new",dict(casting,title="Makeup opportunity",role_1="Визажист"))[0],200)
+        self.assertEqual(brand.request("/castings/new",dict(casting,title="Distant model opportunity",city="Other City"))[0],200)
+        apage=self.a.request("/")[1]
+        self.assertIn("Собрать команду",apage)
+        self.assertNotIn("Model opportunity",apage)
+        bpage=self.b.request("/")[1]
+        self.assertIn("Найти съемку",bpage)
+        self.assertIn("Model opportunity",bpage)
+        self.assertNotIn("Makeup opportunity",bpage)
+        self.assertNotIn("Distant model opportunity",bpage)
+        cpage=self.c.request("/")[1]
+        self.assertIn("Подходящие съемки",cpage)
+        self.assertIn("Makeup opportunity",cpage)
+        self.assertNotIn("Model opportunity",cpage)
+        dpage=brand.request("/")[1]
+        self.assertIn("Разместить кастинг",dpage)
+        self.assertIn("Мои кастинги",dpage)
+        self.assertIn("Model opportunity",dpage)
+        self.assertIn("Подготовь профиль",bpage)
+        self.assertIn("Город и специализация",self.b.request("/profile")[1])
+        self.assertNotIn("Подготовь профиль",self.a.request("/people/2")[1])
+        self.invite()
+        self.assertIn("Входящее предложение",self.b.request("/")[1])
+        self.assertNotIn("Входящее предложение",self.c.request("/")[1])
+        self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"1","note":"Private applicant note"})[0],200)
+        dpage=brand.request("/")[1]
+        self.assertIn("Отклики на рассмотрении: 1",dpage)
+        self.assertNotIn("Private applicant note",dpage)
+        self.assertNotIn("Отклики на рассмотрении: 1",self.c.request("/")[1])
+        self.assertNotIn("Model opportunity",self.b.request("/")[1])
+        self.assertEqual(self.c.request("/people/4/block",{"confirm":"1"})[0],200)
+        self.assertNotIn("Makeup opportunity",self.c.request("/")[1])
+
     def test_inspiration_requires_explicit_current_consent(self):
         import io
         from PIL import Image
@@ -119,7 +192,7 @@ class PilotTests(unittest.TestCase):
             self.assertTrue(all(password_verify(pw,u["password"]) for u in users))
             self.assertTrue(all(u["username"].startswith("demo_") for u in users))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM shoot_reviews").fetchone()[0],0)
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM castings WHERE deadline>?",(date.today().isoformat(),)).fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM castings WHERE deadline>?",(date.today().isoformat(),)).fetchone()[0],2)
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
         with self.assertRaises(FileExistsError):
             create_demo(demo_path)
@@ -462,6 +535,7 @@ class PilotTests(unittest.TestCase):
     def test_decline_and_validation(self):
         self.assertEqual(self.a.request("/people/2/invite",dict(self.terms,date="2027-02-31"))[0],400)
         self.assertEqual(self.a.request("/people/2/invite",dict(self.terms,format="paid",amount="0"))[0],400)
+        self.assertEqual(self.a.request("/people/2/invite",dict(self.terms,duration="٩٠"))[0],400)
         self.invite()
         self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"decline","note":""})[0],400)
         self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"decline","note":"Unavailable"})[0],200)
