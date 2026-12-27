@@ -14,11 +14,12 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from server import profiles, castings, communication as com
+from server import profiles, castings, communication as com, teams
 from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
 from server.casting_views import CastingViews
 from server.communication_views import CommunicationViews
+from server.team_views import TeamViews
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BODY = 24_000
@@ -86,9 +87,10 @@ def init_db(path):
         db.executescript(profiles.SCHEMA)
         db.executescript(castings.SCHEMA)
         db.executescript(com.SCHEMA)
+        db.executescript(teams.SCHEMA)
     path.chmod(0o600)
 
-class Handler(ProfileViews, CastingViews, CommunicationViews, BaseHTTPRequestHandler):
+class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -153,7 +155,7 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, BaseHTTPRequestHan
 
     def page(self, title, body, status=200):
         user = self.user
-        nav = [("/", "◉", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉", "Сообщения"),
+        nav = [("/", "◉", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉", "Сообщения"), ("/teams", "♧", "Команды"),
                ("/favorites", "♡", "Избранное"), ("/profile", "○", "Профиль")] if user else [("/", "◉", "Главная"), ("/login", "○", "Вход")]
         links = "".join(f'<a href="{href}"><span aria-hidden="true">{icon}</span>{label}</a>' for href,icon,label in nav)
         header = self.form("/logout", "", "Выйти") if user else '<a href="/login">Войти</a>'
@@ -247,7 +249,7 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, BaseHTTPRequestHan
             self.page("Творчество начинается здесь", '<div class="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'</section><section class="pilot-panel"><h2>Новый тестовый аккаунт</h2><p>Логин латиницей, пароль от 10 символов. Настоящие данные не нужны.</p>'+self.form("/register",field("username","Логин",required=True,limit=32)+field("name","Псевдоним",required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES])+field("password","Пароль",kind="password",required=True,limit=128),"Создать аккаунт")+'</section></div>')
             return
         require_user(self.user)
-        if self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path):
+        if self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
             return
         if path in ("/", "/favorites"):
             q = query.get("q","")[:100].casefold()
@@ -414,7 +416,7 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, BaseHTTPRequestHan
             return
         require_user(self.user)
         uid=self.user["id"]
-        if self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f):
+        if self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f):
             return
         if path=="/logout":
             self.rotate_session(None)

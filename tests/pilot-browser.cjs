@@ -115,11 +115,104 @@ async function run(){
   assert.match(await b.locator('main').innerText(),/Завершена/);
   assert.match(await b.locator('main').innerText(),/5 photos in 7 days/);
   assert.ok(await b.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'mobile layout overflow');
+  // Paid services, image uploads and the public-in-pilot profile.
+  await b.goto(new URL('/services',base).href);
+  const service=b.locator('form[action="/services"]');
+  await service.locator('[name=title]').fill('Studio portrait service');
+  await service.locator('[name=price]').fill('3500');
+  await service.locator('[name=duration]').fill('60');
+  await service.getByRole('button',{name:'Добавить',exact:true}).click();
+  await b.goto(new URL('/portfolio',base).href);
+  const newSeries=b.locator('form[action="/portfolio"]');
+  await newSeries.locator('[name=title]').fill('Synthetic editorial series');
+  await newSeries.locator('[name=kind]').selectOption('editorial');
+  await newSeries.getByRole('button',{name:'Создать серию'}).click();
+  await b.waitForURL('**/portfolio/1');
+  const generated=path.join(dir,'synthetic.png');
+  const imageFixture=require('node:child_process').spawnSync('python3',['-c','from PIL import Image,ImageDraw; im=Image.new("RGB",(640,800),"#d8d1c5"); d=ImageDraw.Draw(im); d.ellipse((140,75,500,435),fill="#68635c"); d.rectangle((100,450,540,799),fill="#252525"); im.save(__import__("sys").argv[1])',generated]);
+  assert.equal(imageFixture.status,0);
+  await b.locator('input[name=photo]').setInputFiles(generated);
+  await b.locator('form[action="/portfolio/1/upload"] [name=caption]').fill('Geometric test frame');
+  await b.getByRole('button',{name:'Загрузить'}).click();
+  await a.goto(new URL('/people/2',base).href);
+  assert.match(await a.locator('main').innerText(),/Studio portrait service/);
+  assert.match(await a.locator('main').innerText(),/Synthetic editorial series/);
+  await a.locator('img[src="/portfolio/images/1"]').waitFor({state:'visible'});
+  assert.ok(await a.locator('img[src="/portfolio/images/1"]').evaluate(img=>img.complete&&img.naturalWidth>0));
+  const shotDir=process.env.WKADRE_TEST_SHOTS;
+  if(shotDir){fs.mkdirSync(shotDir,{recursive:true});await a.screenshot({path:path.join(shotDir,'desktop-profile.png'),fullPage:true});}
+  // Casting -> applicant -> actual invitation, not a simulated accept.
+  await a.goto(new URL('/castings/new',base).href);
+  const future=new Date(Date.now()+10*86400000).toISOString().slice(0,10);
+  const deadline=new Date(Date.now()+5*86400000).toISOString().slice(0,10);
+  const castValues={title:'Synthetic casting',concept:'Studio editorial',date:future,time:'12:00',city:'Test city',location:'Synthetic Studio',duration:'60',deadline,count_1:'1'};
+  for(const [name,value] of Object.entries(castValues))await a.locator('[name='+name+']').fill(value);
+  await a.locator('[name=role_1]').selectOption('Модель');
+  await a.getByRole('button',{name:'Опубликовать кастинг'}).click();
+  await a.waitForURL('**/castings/1');
+  const castingUrl=a.url();
+  await b.goto(castingUrl);
+  await b.locator('[name=note]').fill('Synthetic applicant note');
+  await b.getByRole('button',{name:'Отправить отклик'}).click();
+  await c.goto(castingUrl);
+  assert.doesNotMatch(await c.locator('main').innerText(),/Synthetic applicant note/);
+  await a.reload();
+  await a.getByRole('button',{name:'Предложить съемку',exact:true}).click();
+  await a.waitForURL('**/shoots/2');
+  await b.goto(a.url());
+  await b.getByRole('button',{name:'Принять',exact:true}).click();
+  assert.match(await b.locator('main').innerText(),/Подтверждена/);
+  // Private team with independent consent and linked shoot. Outsider cannot read private contract.
+  await a.goto(new URL('/teams/new',base).href);
+  await a.locator('[name=title]').fill('Synthetic team workspace');
+  await a.locator('[name=brief]').fill('Shared creative brief');
+  await a.locator('[name=shoot]').selectOption('2');
+  await a.getByRole('button',{name:'Создать проект'}).click();
+  await a.waitForURL('**/teams/1');
+  const teamUrl=a.url();
+  assert.equal((await b.goto(teamUrl)).status(),404);
+  const invite=a.locator('form[action="/teams/1/invite"]');
+  await invite.locator('[name=person]').selectOption('2');
+  await invite.locator('[name=role]').selectOption('Модель');
+  await invite.getByRole('button',{name:'Пригласить',exact:true}).click();
+  await b.goto(teamUrl);
+  assert.doesNotMatch(await b.locator('main').innerText(),/Shared creative brief/);
+  await b.getByRole('button',{name:'Принять приглашение'}).click();
+  assert.match(await b.locator('main').innerText(),/Shared creative brief/);
+  await a.reload();
+  const task=a.locator('form[action="/teams/1/tasks"]');
+  await task.locator('[name=title]').fill('Bring prop');
+  await task.locator('[name=assignee]').selectOption('2');
+  await task.getByRole('button',{name:'Добавить задачу'}).click();
+  await b.reload();
+  await b.getByRole('button',{name:'Выполнено',exact:true}).click();
+  await a.reload();
+  assert.match(await a.locator('main').innerText(),/Готово/);
+  const ref=b.locator('form[action="/teams/1/references"]');
+  await ref.locator('[name=title]').fill('Reference example');
+  await ref.locator('[name=url]').fill('https://example.com/ref');
+  await ref.getByRole('button',{name:'Добавить референс'}).click();
+  await a.reload();
+  assert.equal(await a.getByRole('link',{name:'Reference example',exact:true}).getAttribute('href'),'https://example.com/ref');
+  await b.locator('form[action="/teams/1/message"] [name=body]').fill('Prop confirmed');
+  await b.getByRole('button',{name:'Отправить сообщение'}).click();
+  await a.reload();
+  assert.match(await a.locator('main').innerText(),/Prop confirmed/);
+  assert.equal((await c.goto(teamUrl)).status(),404);
+  if(shotDir){await a.screenshot({path:path.join(shotDir,'desktop-team.png'),fullPage:true});await b.screenshot({path:path.join(shotDir,'mobile-team.png'),fullPage:true});}
+  for(const p of [a,b,c]) {
+    for(const route of ['/','/castings','/teams','/dialogs','/notifications','/profile']) {
+      const result=await p.goto(new URL(route,base).href);
+      assert.equal(result.status(),200);
+      assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),`horizontal page overflow on ${route} at ${p.viewportSize().width}`);
+    }
+  }
+  if(shotDir){await b.goto(base);await b.screenshot({path:path.join(shotDir,'mobile-catalog.png'),fullPage:true});}
   // Original static demo remains accessible and loads its JS.
   await c.goto(new URL('/demo/',base).href);
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
-  console.log('PASS: three isolated sessions, profile/filter/favorite, invitation, permissions, CSRF, revision, calendar, chat, persistence, mobile, unchanged demo');
+  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout and unchanged demo');
  } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});
