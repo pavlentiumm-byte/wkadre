@@ -125,3 +125,4 @@ main :is(h1,h2,h3){overflow-wrap:anywhere}
 .pilot-conflict { border: 1px solid currentColor; border-radius: .75rem; padding: 1rem; font-weight: 600; }
 
 #availability { scroll-margin-top: 20px; margin-top: 24px; }
+.pilot-review-summary { color: var(--muted); font-size: .85rem; }

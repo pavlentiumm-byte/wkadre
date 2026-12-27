@@ -281,11 +281,39 @@ async function run(){
   await a.locator('[name=available_time]').fill('16:00');
   await a.getByRole('button',{name:'Найти'}).click();
   assert.equal(await a.getByRole('link',{name:'Test Bob',exact:true}).count(),0);
+  // A review is only published after both direct participants confirm a past shoot.
+  const pastDay=new Date(Date.now()-3*86400000).toISOString().slice(0,10);
+  await a.goto(new URL('/people/2/invite',base).href);
+  for(const [name,value] of Object.entries({...values,title:'Private review test shoot',date:pastDay,location:'Private review location'})) await a.locator('[name='+name+']').fill(value);
+  await a.locator('[name=format]').selectOption('tfp');
+  await a.getByRole('button',{name:'Отправить предложение'}).click();
+  await a.waitForURL('**/shoots/3');
+  const reviewShoot=a.url();
+  await b.goto(reviewShoot);
+  await b.getByRole('button',{name:'Принять',exact:true}).click();
+  await a.reload();
+  await a.getByRole('button',{name:'Завершить съемку',exact:true}).click();
+  assert.equal(await a.getByRole('button',{name:'Опубликовать отзыв'}).count(),0);
+  await b.reload();
+  const confirmCompletion=b.locator('form[action="/shoots/3/attest"]').first();
+  await confirmCompletion.locator('[name=confirm]').check();
+  await confirmCompletion.getByRole('button',{name:'Подтвердить завершение'}).click();
+  await a.reload();
+  const reviewForm=a.locator('form[action="/shoots/3/review"]');
+  await reviewForm.locator('[name=rating]').selectOption('4');
+  await reviewForm.locator('[name=body]').fill('Synthetic collaboration review');
+  await reviewForm.locator('[name=publish]').check();
+  await reviewForm.getByRole('button',{name:'Опубликовать отзыв'}).click();
+  await c.goto(new URL('/people/2',base).href);
+  assert.match(await c.locator('main').innerText(),/Synthetic collaboration review/);
+  assert.match(await c.locator('main').innerText(),/4.0 \/ 5/);
+  assert.doesNotMatch(await c.locator('main').innerText(),/Private review location|Private review test shoot/);
+  assert.equal((await c.goto(reviewShoot)).status(),404);
   // Original static demo remains accessible and loads its JS.
   await c.goto(new URL('/demo/',base).href);
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
-  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability and unchanged demo');
+  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, unchanged demo');
  } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});
