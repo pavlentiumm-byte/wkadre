@@ -1,5 +1,6 @@
 """Network integration tests for the pilot with separate cookie jars and a temporary SQLite database."""
 import http.cookiejar
+from datetime import date,timedelta
 import re
 import tempfile
 import threading
@@ -52,7 +53,7 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.a.register("alice", "Alice test", "Фотограф")[0],200)
         self.assertEqual(self.b.register("bob", "Bob test", "Модель")[0],200)
         self.assertEqual(self.c.register("eve", "Eve test", "Стилист")[0],200)
-        self.terms={"title":"Test shoot", "concept":"<script>alert(1)</script>", "date":"2027-01-15",
+        self.terms={"title":"Test shoot", "concept":"<script>alert(1)</script>", "date":(date.today()+timedelta(days=20)).isoformat(),
                     "time":"12:00", "city":"Test only", "location":"Synthetic studio", "role":"Модель",
                     "duration":"90", "format":"tfp", "currency":"RUB", "amount":"",
                     "requirements":"5 photos", "comment":""}
@@ -69,6 +70,75 @@ class PilotTests(unittest.TestCase):
         self.assertIn("На согласовании",page)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
+
+    def test_inspiration_requires_explicit_current_consent(self):
+        import io
+        from PIL import Image
+        from server.profiles import normalize_image
+        self.assertEqual(self.a.request("/portfolio",{"title":"Opt-in editorial","kind":"editorial","description":"Synthetic only","credits":"Test"})[0],200)
+        self.assertNotIn("Opt-in editorial",self.b.request("/inspiration")[1])
+        stream=io.BytesIO()
+        Image.new("RGB",(32,32),"green").save(stream,"PNG")
+        raw,w,h=normalize_image(stream.getvalue())
+        with connect(self.db) as db:
+            db.execute("INSERT INTO portfolio_images(project_id,image,width,height,caption,created_at) VALUES(?,?,?,?,?,?)",(1,raw,w,h,"Synthetic",0))
+        def generation():
+            return re.search(r'name="generation" value="([^"]+)"',self.a.request("/portfolio/1")[1])[1]
+        form={"action":"publish","confirm":"1","generation":generation()}
+        self.assertEqual(self.b.request("/portfolio/1/inspiration",form)[0],404)
+        self.assertEqual(self.a.request("/portfolio/1/inspiration",dict(form,confirm=""))[0],400)
+        self.assertEqual(self.a.request("/portfolio/1/inspiration",dict(form,generation="old"))[0],409)
+        self.assertEqual(self.a.request("/portfolio/1/inspiration",form)[0],200)
+        self.assertIn("Opt-in editorial",self.b.request("/inspiration?kind=editorial")[1])
+        self.assertNotIn("Opt-in editorial",self.b.request("/inspiration?kind=portfolio")[1])
+        self.assertEqual(self.b.request("/people/1/block",{"confirm":"1"})[0],200)
+        self.assertNotIn("Opt-in editorial",self.b.request("/inspiration")[1])
+        self.assertEqual(self.b.request("/people/1/unblock",{})[0],200)
+        self.assertIn("Opt-in editorial",self.b.request("/inspiration")[1])
+        self.assertEqual(self.a.request("/portfolio/1/edit",{"title":"Changed editorial","kind":"editorial","description":"","credits":""})[0],200)
+        self.assertNotIn("Changed editorial",self.b.request("/inspiration")[1])
+        self.assertEqual(self.a.request("/portfolio/1/inspiration",form)[0],409)
+        form["generation"]=generation()
+        self.assertEqual(self.a.request("/portfolio/1/inspiration",form)[0],200)
+        self.assertIn("Changed editorial",self.b.request("/inspiration")[1])
+        self.assertEqual(self.a.request("/portfolio/1/inspiration",{"action":"withdraw"})[0],200)
+        self.assertNotIn("Changed editorial",self.b.request("/inspiration")[1])
+        self.assertEqual(self.a.request("/portfolio/1/edit",{"title":"Private snaps","kind":"snaps","description":"","credits":""})[0],200)
+        self.assertEqual(self.a.request("/portfolio/1/inspiration",form)[0],400)
+        self.assertNotIn("Private snaps",self.b.request("/inspiration")[1])
+
+    def test_demo_seed_is_separate_and_reproducible(self):
+        from datetime import date
+        from server.try_pilot import create_demo,DEMO_USERS
+        from server.app import password_verify
+        demo_path=self.db.parent/"demo.sqlite3"
+        pw=create_demo(demo_path)
+        with connect(demo_path) as db:
+            users=db.execute("SELECT username,password FROM users").fetchall()
+            self.assertEqual(len(users),len(DEMO_USERS))
+            self.assertTrue(all(password_verify(pw,u["password"]) for u in users))
+            self.assertTrue(all(u["username"].startswith("demo_") for u in users))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM shoot_reviews").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM castings WHERE deadline>?",(date.today().isoformat(),)).fetchone()[0],1)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+        with self.assertRaises(FileExistsError):
+            create_demo(demo_path)
+        with self.assertRaises(FileExistsError):
+            create_demo(self.db)
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM users").fetchone()[0],3)
+        server=make_server(port=0,db_path=demo_path,closed_registration=True)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            client=Client(f"http://127.0.0.1:{server.server_port}")
+            client.request("/")
+            self.assertEqual(client.request("/login",{"username":"demo_photo","password":pw})[0],200)
+            self.assertIn("Демо · Модель",client.request("/catalog")[1])
+            self.assertIn("Демо · Студия",client.request("/locations")[1])
+            self.assertIn("Демо · Кастинг",client.request("/castings")[1])
+        finally:
+            server.shutdown();server.server_close();thread.join()
 
     def test_locations_private_shortlist_and_reapproval(self):
         place={"title":"Synthetic cyclorama","kind":"studio","city":"Test only","area":"Fictional district","light":"flash","equipment":"Softbox <script>test</script>","description":"Synthetic only","hourly_rate":"3500","min_minutes":"60","publish":"1"}
@@ -641,7 +711,7 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.c.request("/teams/1/respond",{"decision":"accept"})[0],200)
         self.assertNotIn("Связанная договоренность",self.c.request("/teams/1")[1])
         self.assertEqual(self.c.request("/shoots/1")[0],404)
-        self.assertEqual(self.a.request("/teams/1/tasks",{"title":"Prepare garment","notes":"Synthetic task","assignee":"3","deadline":"2027-01-20"})[0],200)
+        self.assertEqual(self.a.request("/teams/1/tasks",{"title":"Prepare garment","notes":"Synthetic task","assignee":"3","deadline":(date.today()+timedelta(days=5)).isoformat()})[0],200)
         self.assertEqual(self.b.request("/teams/1/tasks/1/toggle",{"revision":"1"})[0],404)
         self.assertEqual(self.c.request("/teams/1/tasks/1/toggle",{"revision":"1"})[0],200)
         self.assertIn("Готово",self.a.request("/teams/1")[1])

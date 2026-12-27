@@ -54,7 +54,7 @@ async function run(){
   assert.match(await a.locator('main').innerText(),/Test Bob/);
   await a.getByRole('link',{name:'Test Bob',exact:true}).click();
   await a.getByRole('link',{name:'Предложить съемку'}).click();
-  const values={title:'Synthetic fashion shoot',concept:'<script>window.injected=true</script> synthetic only',date:'2027-01-15',time:'12:00',city:'Test city',location:'Synthetic Studio',role:'Модель',duration:'90',requirements:'5 photos'};
+  const values={title:'Synthetic fashion shoot',concept:'<script>window.injected=true</script> synthetic only',date:new Date(Date.now()+20*86400000).toISOString().slice(0,10),time:'12:00',city:'Test city',location:'Synthetic Studio',role:'Модель',duration:'90',requirements:'5 photos'};
   for(const [name,value] of Object.entries(values))await a.locator('[name='+name+']').fill(value);
   await a.locator('[name=format]').selectOption('tfp');
   await a.getByRole('button',{name:'Отправить предложение'}).click();
@@ -349,11 +349,34 @@ async function run(){
     await p.goto(studio);
     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'location detail width');
   }
+  // The inspiration feed is explicit opt-in, independent from ordinary profile visibility.
+  await a.goto(new URL('/inspiration',base).href);
+  assert.doesNotMatch(await a.locator('main').innerText(),/Synthetic editorial series/);
+  await b.goto(new URL('/portfolio/1',base).href);
+  const feedForm=b.locator('form[action="/portfolio/1/inspiration"]');
+  await feedForm.locator('[name=confirm]').check();
+  await feedForm.getByRole('button',{name:'Показать в ленте'}).click();
+  await a.reload();
+  assert.match(await a.locator('main').innerText(),/Synthetic editorial series/);
+  await a.locator('img[src="/portfolio/images/1"]').first().waitFor({state:'visible'});
+  await b.locator('form[action="/portfolio/1/inspiration"]').getByRole('button',{name:'Убрать из ленты'}).click();
+  await a.reload();
+  assert.doesNotMatch(await a.locator('main').innerText(),/Synthetic editorial series/);
+  // Additional viewport breakpoints, navigation and primary routes.
+  for(const width of [561,768,1024]){
+    await c.setViewportSize({width,height:720});
+    for(const route of ['/','/catalog','/castings','/locations','/inspiration','/calendar','/profile','/settings/security']){
+      const response=await c.goto(new URL(route,base).href);
+      assert.equal(response.status(),200);
+      assert.equal(await c.getByRole('heading',{level:1}).count(),1);
+      assert.ok(await c.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),`overflow on ${route} at ${width}`);
+    }
+  }
   // Original static demo remains accessible and loads its JS.
   await c.goto(new URL('/demo/',base).href);
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
-  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, location shortlist and reapproval, unchanged demo');
+  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, location shortlist and reapproval, opt-in inspiration, intermediate widths, unchanged demo');
  } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});

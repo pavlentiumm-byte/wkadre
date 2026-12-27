@@ -86,6 +86,7 @@ class ProfileViews:
             if owner:
                 actions='<div class="pilot-panel"><h2>Редактировать серию</h2>'+self.form(f'/portfolio/{row["id"]}/edit',self.project_form(row))+'</div>'
                 actions+=f'<div class="pilot-panel"><h2>Добавить фото</h2><p>JPEG, PNG, WebP до 8 МБ и 20 Мп. Фото автоматически уменьшается и очищается от метаданных.</p><form class="pilot-form" action="/portfolio/{row["id"]}/upload" method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{esc(self.csrf)}"><label class="form-label">Фото<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required></label>{field("caption","Подпись",limit=200)}<button class="primary">Загрузить</button></form></div>'
+                actions+=self.inspiration_control(row)
                 actions+='<div class="pilot-panel">'+self.form(f'/portfolio/{row["id"]}/delete','<label><input type="checkbox" name="confirm" required value="1"> Удалить серию со всеми фото</label>',"Удалить серию")+'</div>'
             self.page(row["title"],f'<div class="pilot-panel"><span class="tag">{esc(profiles.PROJECT_KINDS[row["project_kind"]])}</span><p class="pilot-text">{esc(row["description"])}</p><p>{esc(row["credits"])}</p><div class="pilot-gallery">{gallery}</div></div>{actions}')
             return True
@@ -152,6 +153,7 @@ class ProfileViews:
                     current=self.db.execute("SELECT COALESCE(SUM(length(i.image)),0) FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id WHERE p.user_id=?",(uid,)).fetchone()[0]
                     if current+len(encoded)>profiles.MAX_USER_BYTES:
                         raise Problem(400,"Достигнут лимит хранения 15 МБ.")
+                    self.db.execute("DELETE FROM inspiration_posts WHERE project_id=?",(pid,))
                     self.db.execute("INSERT INTO portfolio_images(project_id,image,width,height,caption,created_at) VALUES (?,?,?,?,?,?)",(pid,encoded,width,height,caption,int(time.time())))
                     self.db.commit()
                     self.redirect(f"/portfolio/{pid}")
@@ -165,6 +167,7 @@ class ProfileViews:
             if kind not in profiles.PROJECT_KINDS:
                 raise Problem(400,"Укажи раздел портфолио.")
             if match:
+                self.db.execute("DELETE FROM inspiration_posts WHERE project_id=?",(pid,))
                 self.db.execute("UPDATE portfolio_projects SET title=?,description=?,credits=?,project_kind=? WHERE id=? AND user_id=?",(title,description,credits,kind,pid,uid))
             else:
                 cursor=self.db.execute("INSERT INTO portfolio_projects(user_id,title,description,credits,project_kind,created_at) VALUES (?,?,?,?,?,?)",(uid,title,description,credits,kind,int(time.time())))
@@ -180,6 +183,7 @@ class ProfileViews:
                 raise Problem(404,"Фото не найдено.")
             if f.get("confirm")!="1":
                 raise Problem(400,"Подтверди удаление.")
+            self.db.execute("DELETE FROM inspiration_posts WHERE project_id=?",(row["project_id"],))
             self.db.execute("DELETE FROM portfolio_images WHERE id=?",(iid,))
             self.db.commit()
             self.redirect(f'/portfolio/{row["project_id"]}')

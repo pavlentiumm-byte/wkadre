@@ -14,11 +14,12 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from server import profiles, castings, communication as com, teams, design, accounts, availability, reviews, locations
+from server import profiles, castings, communication as com, teams, design, accounts, availability, reviews, locations, inspiration
 from server.accounts import AccountViews
 from server.availability import AvailabilityViews
 from server.reviews import ReviewViews
 from server.locations import LocationViews
+from server.inspiration import InspirationViews
 from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
 from server.casting_views import CastingViews
@@ -86,6 +87,15 @@ def connect(path):
 
 def init_db(path):
     path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    # Reserve new databases with private permissions before SQLite writes them.
+    try:
+        fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+    except FileExistsError:
+        if not path.is_file():
+            raise ValueError("Database path must be a regular file.")
+    else:
+        os.close(fd)
+    path.chmod(0o600)
     with connect(path) as db:
         db.execute("PRAGMA journal_mode = WAL")
         db.executescript(SCHEMA)
@@ -98,9 +108,10 @@ def init_db(path):
         db.executescript(availability.SCHEMA)
         db.executescript(reviews.SCHEMA)
         db.executescript(locations.SCHEMA)
+        db.executescript(inspiration.SCHEMA)
     path.chmod(0o600)
 
-class Handler(LocationViews, ReviewViews, AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
+class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -165,15 +176,15 @@ class Handler(LocationViews, ReviewViews, AvailabilityViews, AccountViews, Profi
 
     def page(self, title, body, status=200):
         user = self.user
-        nav = [("/", "◉", "Главная"), ("/catalog", "⌕", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉︎", "Сообщения"), ("/teams", "♧", "Команды"), ("/locations", "◇", "Локации"),
+        nav = [("/", "◉", "Главная"), ("/catalog", "⌕", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉︎", "Сообщения"), ("/teams", "♧", "Команды"), ("/locations", "◇", "Локации"), ("/inspiration", "✧", "Вдохновение"),
                ("/favorites", "♡", "Избранное"), ("/profile", "○", "Профиль")] if user else [("/", "◉", "Главная"), ("/login", "○", "Вход")]
         route=urlsplit(self.path).path
         if route=="/" and urlsplit(self.path).query and user:
             route="/catalog"
         active="/catalog" if route.startswith("/people") else "/profile" if route.startswith(("/services","/portfolio","/blocks","/settings")) else "/calendar" if route.startswith("/availability") else "/"+route.split("/")[1]
         mobile_primary=("/", "/catalog", "/castings", "/dialogs", "/profile", "/login")
-        links = "".join(f'<a href="{href}" class="{"pilot-nav-active" if href==active else ""}{" pilot-nav-extra" if href not in mobile_primary else ""}"'+(' aria-current="page"' if href==active else '')+f'>{design.nav_icon(href)}{label}</a>' for href,icon,label in nav)
-        quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a><a href="/locations">Локации</a></nav>' if user else ""
+        links = "".join(f'<a href="{href}" title="{esc(label)}" class="{"pilot-nav-active" if href==active else ""}{" pilot-nav-extra" if href not in mobile_primary else ""}"'+(' aria-current="page"' if href==active else '')+f'>{design.nav_icon(href)}{label}</a>' for href,icon,label in nav)
+        quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a><a href="/locations">Локации</a><a href="/inspiration">Вдохновение</a></nav>' if user else ""
         prefs=design.appearance(self.db,user)
         intro="" if title in ("Главная","Творчество начинается здесь") else f'<section class="intro"><span class="eyebrow">ВКАДРЕ / РАБОЧИЙ ПИЛОТ</span><h1>{esc(title)}</h1></section>'
         header = self.form("/logout", "", "Выйти") if user else '<a href="/login">Войти</a>'
@@ -282,7 +293,7 @@ class Handler(LocationViews, ReviewViews, AvailabilityViews, AccountViews, Profi
             self.page("Творчество начинается здесь", design.landing_hero(False)+'<div class="pilot-auth" id="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'<a href="/recover">Забыл пароль?</a></section>'+registration+'</div>')
             return
         require_user(self.user)
-        if self.location_get(path,query) or self.review_get(path) or self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
+        if self.inspiration_get(path,query) or self.location_get(path,query) or self.review_get(path) or self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
             return
         if path=="/" and not query:
             self.dashboard()
@@ -476,7 +487,7 @@ class Handler(LocationViews, ReviewViews, AvailabilityViews, AccountViews, Profi
             return
         require_user(self.user)
         uid=self.user["id"]
-        if self.location_post(path,f) or self.review_post(path,f) or self.availability_post(path,f) or self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
+        if self.inspiration_post(path,f) or self.location_post(path,f) or self.review_post(path,f) or self.availability_post(path,f) or self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
             return
         if path=="/logout":
             self.rotate_session(None)

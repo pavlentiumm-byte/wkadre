@@ -8,3 +8,5 @@ node_modules/
 /.pilot-data/
 __pycache__/
 *.pyc
+
+/.venv/

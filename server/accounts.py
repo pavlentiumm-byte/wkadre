@@ -64,6 +64,7 @@ def own_export(db,uid):
         "my_castings":rows("SELECT id,terms,deadline,status,created_at FROM castings WHERE owner=?"),
         "my_reviews":rows("SELECT rating,body,status,created_at FROM shoot_reviews WHERE author=?"),
         "my_completion_attestations":rows("SELECT shoot_id,status,updated_at FROM completion_attestations WHERE recipient=?"),
+        "my_inspiration":rows("SELECT f.project_id,f.published_at FROM inspiration_posts f JOIN portfolio_projects p ON p.id=f.project_id WHERE p.user_id=?"),
         "my_locations":rows("SELECT title,kind,city,area,light,equipment,description,hourly_rate,min_minutes,status,created_at FROM locations WHERE owner=?"),
         "my_location_favorites":rows("SELECT location_id FROM location_favorites WHERE user_id=?"),
         "my_location_options":rows("SELECT shoot_id,location_id FROM shoot_location_options WHERE user_id=?"),
