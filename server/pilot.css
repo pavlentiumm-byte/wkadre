@@ -49,3 +49,8 @@ nav a span{font-size:19px;width:22px;text-align:center}
 .pilot-actions-inline{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
 .pilot-list .pilot-panel{margin-bottom:0}
 @media(max-width:560px){.pilot-slot{grid-template-columns:minmax(0,1fr) 100px}.pilot-actions-inline .primary,.pilot-actions-inline .pilot-secondary{font-size:12px;padding:9px 10px}}
+.pilot-notification-link{font-weight:600;white-space:nowrap;margin-right:8px}
+.pilot-own-message{background:#eee;margin-left:auto;max-width:85%}
+.pilot-message{max-width:90%}
+aside nav{overflow-y:auto;min-height:0}
+@media(max-width:560px){aside nav{overflow-x:auto;overflow-y:hidden;justify-content:flex-start;padding:0 6px}aside nav a{min-width:55px;flex-shrink:0}.pilot-header{flex-wrap:wrap;justify-content:flex-end}.pilot-header>span{display:none}.pilot-notification-link{font-size:10px;margin-right:0}}

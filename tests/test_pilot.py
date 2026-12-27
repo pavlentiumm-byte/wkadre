@@ -260,6 +260,88 @@ class PilotTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM shoots").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM casting_applications WHERE status='invited'").fetchone()[0],1)
 
+    def test_direct_dialog_and_notifications(self):
+        # Three separate sessions; only the two actual participants may read a dialog.
+        self.assertIn("Новое сообщение",self.a.request("/people/2/dialog")[1])
+        self.assertEqual(self.a.request("/people/2/dialog",{"body":"<script>test</script> Hello Bob"})[0],200)
+        page=self.b.request("/dialogs/1")[1]
+        self.assertIn("&lt;script&gt;test&lt;/script&gt;",page)
+        self.assertNotIn("<script>test</script>",page)
+        self.assertEqual(self.c.request("/dialogs/1")[0],404)
+        self.assertEqual(self.c.request("/dialogs/1/message",{"body":"not allowed"})[0],404)
+        self.assertEqual(self.c.request("/dialogs/1/read",{})[0],404)
+        self.assertIn("Новое сообщение",self.b.request("/notifications")[1])
+        self.assertIn("Уведомления (1)",self.b.request("/dialogs")[1])
+        self.assertNotIn("Новое сообщение",self.c.request("/notifications")[1])
+        self.assertEqual(self.c.request("/notifications/1/read",{})[0],404)
+        self.assertEqual(self.b.request("/dialogs/1/read",{})[0],200)
+        self.assertIn("Уведомления (0)",self.b.request("/dialogs")[1])
+        self.assertEqual(self.b.request("/people/1/dialog",{"body":"Reply Alice"})[0],200)
+        self.assertIn("Reply Alice",self.a.request("/dialogs/1")[1])
+        self.assertEqual(self.a.request("/notifications/read-all",{})[0],200)
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM dialogs").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM dialog_messages").fetchone()[0],2)
+
+    def test_block_report_and_existing_shoot(self):
+        self.invite()
+        self.assertIn("Новое предложение съемки",self.b.request("/notifications")[1])
+        self.assertEqual(self.a.request("/people/2/dialog",{"body":"Prior dialogue"})[0],200)
+        self.assertEqual(self.b.request("/people/1/report",{"reason":"Спам","description":"Synthetic report"})[0],200)
+        self.assertEqual(self.b.request("/people/1/report",{"reason":"Спам","description":"Duplicate"})[0],409)
+        self.assertEqual(self.b.request("/people/1/block",{"confirm":"0"})[0],400)
+        self.assertEqual(self.b.request("/people/1/block",{"confirm":"1"})[0],200)
+        self.assertNotIn("Alice test",self.b.request("/")[1])
+        self.assertNotIn("Bob test",self.a.request("/")[1])
+        self.assertEqual(self.a.request("/people/2")[0],404)
+        self.assertEqual(self.a.request("/people/2/invite",self.terms)[0],404)
+        self.assertEqual(self.a.request("/people/2/dialog",{"body":"new forbidden message"})[0],403)
+        self.assertEqual(self.b.request("/dialogs/1/message",{"body":"blocked both ways"})[0],403)
+        self.assertIn("Prior dialogue",self.b.request("/dialogs/1")[1])
+        self.assertEqual(self.a.request("/shoots/1/message",{"body":"blocked shoot discussion"})[0],403)
+        self.assertEqual(self.a.request("/shoots/1/edit",dict(self.terms,revision="1",time="13:00"))[0],403)
+        self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"accept"})[0],403)
+        # Decline or cancellation remains possible for safety.
+        self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"decline","note":"Declined"})[0],200)
+        self.assertIn("Отменена",self.a.request("/shoots/1")[1])
+        self.assertNotIn("Synthetic report",self.a.request("/notifications")[1])
+        self.assertEqual(self.a.request("/reports")[0],404)
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT status FROM reports").fetchone()[0],"open")
+        self.assertEqual(self.a.request("/people/2/unblock",{})[0],200)
+        self.assertEqual(self.a.request("/people/2")[0],404)  # Only the blocker can lift it.
+        self.assertEqual(self.b.request("/people/1/unblock",{})[0],200)
+        self.assertEqual(self.a.request("/people/2")[0],200)
+        self.assertEqual(self.a.request("/dialogs/1/message",{"body":"Unblocked"})[0],200)
+        import subprocess,sys
+        result=subprocess.run([sys.executable,"-m","server.moderate","--db",str(self.db),"list"],capture_output=True,text=True,check=True)
+        self.assertIn("Synthetic report",result.stdout)
+        subprocess.run([sys.executable,"-m","server.moderate","--db",str(self.db),"resolve","1","reviewed","--reason","Synthetic review"],capture_output=True,text=True,check=True)
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT status FROM reports").fetchone()[0],"reviewed")
+
+    def test_block_hides_casual_profile_castings_and_portfolio(self):
+        import io
+        from datetime import date,timedelta
+        from PIL import Image
+        today=date.today()
+        casting=dict(self.terms,title="Blocked casting",date=(today+timedelta(days=10)).isoformat(),deadline=(today+timedelta(days=5)).isoformat(),role_1="Модель",count_1="1")
+        self.assertEqual(self.a.request("/castings/new",casting)[0],200)
+        self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"1","note":"Existing application"})[0],200)
+        self.assertIn("Новый отклик",self.a.request("/notifications")[1])
+        self.assertEqual(self.a.request("/portfolio",{"title":"Test series","kind":"portfolio","description":"","credits":""})[0],200)
+        img=io.BytesIO()
+        Image.new("RGB",(20,20),"blue").save(img,"JPEG")
+        with connect(self.db) as db:
+            db.execute("INSERT INTO portfolio_images(project_id,image,width,height,caption,created_at) VALUES (1,?,20,20,'Synthetic',0)",(img.getvalue(),))
+        self.assertEqual(self.b.request("/people/1/block",{"confirm":"1"})[0],200)
+        self.assertEqual(self.b.request("/castings/1")[0],404)
+        self.assertNotIn("Blocked casting",self.b.request("/castings")[1])
+        self.assertEqual(self.a.request("/castings/1/applications/1/invite",{"revision":"1"})[0],403)
+        self.assertEqual(self.b.request("/portfolio/1")[0],404)
+        self.assertEqual(self.b.request("/portfolio/images/1")[0],404)
+        self.assertEqual(self.c.request("/portfolio/1")[0],200)
+
     def test_demo_and_private_files(self):
         self.assertIn("app.js",self.a.request("/demo/")[1])
         self.assertEqual(self.a.request("/demo/app.js")[0],200)

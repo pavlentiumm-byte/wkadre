@@ -2,7 +2,7 @@
 import json
 import re
 import time
-from server import profiles
+from server import profiles, communication as com
 from server.common import Problem, esc, field, select
 
 class ProfileViews:
@@ -34,7 +34,7 @@ class ProfileViews:
 
     def get_project(self,pid):
         row=self.db.execute("SELECT id,user_id,title,description,credits,project_kind FROM portfolio_projects WHERE id=?",(pid,)).fetchone()
-        if not row:
+        if not row or com.blocked(self.db,self.user["id"],row["user_id"]):
             raise Problem(404,"Серия не найдена.")
         return row
 
@@ -69,8 +69,8 @@ class ProfileViews:
             self.page("Мое портфолио",'<div class="pilot-panel"><h2>Новая серия</h2><p>До 10 серий, по 8 фотографий в каждой. Используй только вымышленные тестовые фото и собственные изображения.</p>'+self.form("/portfolio",self.project_form(),"Создать серию")+'</div><div class="pilot-panel"><h2>Мои серии</h2>'+("".join(self.project_card(r,True) for r in rows) or '<p>Пока нет серий.</p>')+'</div>')
             return True
         if match:=re.fullmatch(r"/portfolio/images/([0-9]{1,18})",path):
-            row=self.db.execute("SELECT image FROM portfolio_images WHERE id=?",(int(match[1]),)).fetchone()
-            if not row:
+            row=self.db.execute("SELECT i.image,p.user_id FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id WHERE i.id=?",(int(match[1]),)).fetchone()
+            if not row or com.blocked(self.db,uid,row["user_id"]):
                 raise Problem(404,"Фото не найдено.")
             self.send_content(200,row["image"],"image/jpeg")
             return True

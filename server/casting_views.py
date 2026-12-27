@@ -3,7 +3,7 @@ import json
 import re
 import time
 from datetime import date
-from server import profiles, castings
+from server import profiles, castings, communication as com
 from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms
 
 class CastingViews:
@@ -66,7 +66,10 @@ class CastingViews:
             q=query.get("q","")[:120].casefold()
             fmt=query.get("format","")
             cards=[]
+            excluded=com.excluded_people(self.db,uid)
             for row in rows:
+                if row["owner"] in excluded:
+                    continue
                 t=json.loads(row["terms"])
                 slots=castings.open_slots(self.db,row["id"])
                 if path=="/castings/mine":
@@ -86,6 +89,8 @@ class CastingViews:
         if match:=re.fullmatch(r"/castings/([0-9]{1,18})(/edit)?",path):
             c=self.casting_row(int(match[1]))
             owner=c["owner"]==uid
+            if not owner and com.blocked(self.db,uid,c["owner"]):
+                raise Problem(404,"Кастинг не найден.")
             if match[2]:
                 if not owner:
                     raise Problem(404,"Кастинг не найден.")
@@ -110,7 +115,7 @@ class CastingViews:
                 for app in apps:
                     body+=f'<article class="pilot-service"><h3><a href="/people/{app["applicant"]}">{esc(app["applicant_name"])}</a></h3><p>{esc(app["role"])} · {esc(self.casting_application_label(app))}</p><p class="pilot-text">{esc(app["note"])}</p>'
                     if app["status"]=="applied":
-                        if actual and slots.get(app["role"],0)>0:
+                        if actual and slots.get(app["role"],0)>0 and not com.blocked(self.db,uid,app["applicant"]):
                             body+=self.form(f'/castings/{c["id"]}/applications/{app["id"]}/invite',f'<input type="hidden" name="revision" value="{c["revision"]}">',"Предложить съемку")
                         body+=self.form(f'/castings/{c["id"]}/applications/{app["id"]}/reject',"","Отклонить отклик")
                     if app["shoot_id"]:
@@ -184,7 +189,10 @@ class CastingViews:
                     if not app or app["status"]!="applied":
                         raise Problem(409,"Этот отклик нельзя отозвать.")
                     self.db.execute("UPDATE casting_applications SET status='withdrawn',updated_at=? WHERE id=?",(now,app["id"]))
+                    com.notify(self.db,c["owner"],uid,"casting_withdrawn","Отклик отозван",f"/castings/{cid}",now)
                 else:
+                    if com.blocked(self.db,uid,c["owner"]):
+                        raise Problem(404,"Кастинг не найден.")
                     if f.get("revision")!=str(c["revision"]):
                         raise Problem(409,"Условия кастинга изменились. Обнови страницу.")
                     role=f.get("role","")
@@ -197,6 +205,7 @@ class CastingViews:
                         self.db.execute("UPDATE casting_applications SET role=?,note=?,status='applied',updated_at=? WHERE id=?",(role,note,now,app["id"]))
                     else:
                         self.db.execute("INSERT INTO casting_applications(casting_id,applicant,role,note,status,created_at,updated_at) VALUES (?,?,?,?,'applied',?,?)",(cid,uid,role,note,now,now))
+                    com.notify(self.db,c["owner"],uid,"casting_application","Новый отклик на кастинг",f"/castings/{cid}",now)
             self.db.commit()
             self.redirect(f"/castings/{cid}")
             return True
@@ -212,11 +221,14 @@ class CastingViews:
             now=int(time.time())
             if action=="reject":
                 self.db.execute("UPDATE casting_applications SET status='rejected',updated_at=? WHERE id=?",(now,aid))
+                com.notify(self.db,app["applicant"],uid,"casting_rejected","Отклик отклонен",f"/castings/{cid}",now)
                 self.db.commit()
                 self.redirect(f"/castings/{cid}")
                 return True
             if f.get("revision")!=str(c["revision"]):
                 raise Problem(409,"Условия кастинга изменились. Обнови страницу.")
+            if com.blocked(self.db,uid,app["applicant"]):
+                raise Problem(403,"Приглашение недоступно.")
             if not castings.open_for_applications(c) or castings.open_slots(self.db,cid).get(app["role"],0)<1:
                 raise Problem(409,"Свободных мест больше нет или кастинг закрыт.")
             terms=json.loads(c["terms"])
@@ -225,6 +237,7 @@ class CastingViews:
             cursor=self.db.execute("INSERT INTO shoots(organizer,recipient,terms,status,updated_at) VALUES (?,?,?,'pending',?)",(uid,app["applicant"],json.dumps(terms,ensure_ascii=False),now))
             sid=cursor.lastrowid
             self.add_history(sid,"created",1,"Приглашение по кастингу",{},now)
+            com.notify(self.db,app["applicant"],uid,"shoot_invite","Приглашение на съемку по кастингу",f"/shoots/{sid}",now)
             self.db.execute("UPDATE casting_applications SET status='invited',shoot_id=?,updated_at=? WHERE id=?",(sid,now,aid))
             self.db.commit()
             self.redirect(f"/shoots/{sid}")

@@ -14,10 +14,11 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from server import profiles, castings
+from server import profiles, castings, communication as com
 from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
 from server.casting_views import CastingViews
+from server.communication_views import CommunicationViews
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BODY = 24_000
@@ -84,9 +85,10 @@ def init_db(path):
         db.executescript(SCHEMA)
         db.executescript(profiles.SCHEMA)
         db.executescript(castings.SCHEMA)
+        db.executescript(com.SCHEMA)
     path.chmod(0o600)
 
-class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
+class Handler(ProfileViews, CastingViews, CommunicationViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -151,11 +153,14 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
 
     def page(self, title, body, status=200):
         user = self.user
-        nav = [("/", "◉", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"),
+        nav = [("/", "◉", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉", "Сообщения"),
                ("/favorites", "♡", "Избранное"), ("/profile", "○", "Профиль")] if user else [("/", "◉", "Главная"), ("/login", "○", "Вход")]
         links = "".join(f'<a href="{href}"><span aria-hidden="true">{icon}</span>{label}</a>' for href,icon,label in nav)
         header = self.form("/logout", "", "Выйти") if user else '<a href="/login">Войти</a>'
         identity = f'<span>{esc(user["name"])}</span>' if user else ""
+        if user:
+            unread=self.db.execute("SELECT COUNT(*) FROM notifications WHERE recipient=? AND read_at IS NULL",(user["id"],)).fetchone()[0]
+            identity+=f'<a class="pilot-notification-link" href="/notifications" aria-label="Уведомления: {unread}">Уведомления ({unread})</a>' 
         self.send_content(status, f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} - ВКадре</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/pilot.css"></head><body>
 <aside><a class="logo" href="/">◉ ВКадре</a><div class="city">Творческое сообщество · 18+</div><div class="nav-title">РАБОЧИЙ ПИЛОТ</div><nav aria-label="Главное меню">{links}</nav><div class="side-note">✧<br>Создавай вместе.<small><a href="/demo/">Открыть исходный локальный демо-сайт</a></small></div></aside>
@@ -242,7 +247,7 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
             self.page("Творчество начинается здесь", '<div class="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'</section><section class="pilot-panel"><h2>Новый тестовый аккаунт</h2><p>Логин латиницей, пароль от 10 символов. Настоящие данные не нужны.</p>'+self.form("/register",field("username","Логин",required=True,limit=32)+field("name","Псевдоним",required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES])+field("password","Пароль",kind="password",required=True,limit=128),"Создать аккаунт")+'</section></div>')
             return
         require_user(self.user)
-        if self.professional_get(path) or self.casting_get(path,query):
+        if self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path):
             return
         if path in ("/", "/favorites"):
             q = query.get("q","")[:100].casefold()
@@ -253,7 +258,10 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
             max_turnaround=profiles.optional_int(query.get("max_turnaround",""),"Срок обработки",1,180) if role in ("Фотограф","Видеограф") else None
             favorite_ids = {row[0] for row in self.db.execute("SELECT person FROM favorites WHERE owner=?", (self.user["id"],))}
             cards = []
+            excluded=com.excluded_people(self.db,self.user["id"])
             for p in rows:
+                if p["id"] in excluded:
+                    continue
                 if path == "/favorites" and p["id"] not in favorite_ids:
                     continue
                 if q and q not in " ".join(str(p[k] or "") for k in ("username","name","role","city","specialties","bio")).casefold():
@@ -281,21 +289,21 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
             profile = field("name","Псевдоним",u["name"],required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES],u["role"])+field("city","Город",u["city"],limit=100)+field("specialties","Жанры и специализация",u["specialties"],limit=200)+field("bio","О себе",u["bio"],"textarea",limit=2000)+field("rate","Стоимость в ₽/час",u["rate"] if u["rate"] is not None else "",limit=9)+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if u["tfp"] else ""}> Готовность к TFP</label>'
             details=profiles.get_details(self.db,u["id"],u["role"])
             detail_form=''.join(field("detail_"+k,label,details.get(k,""),limit=limit) for k,(label,limit,bounds) in profiles.fields_for(u["role"]).items())
-            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a></div>')
+            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a></div>')
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})", path):
             p = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id=?", (int(match[1]),)).fetchone()
-            if not p:
+            if not p or com.blocked(self.db,self.user["id"],p["id"]):
                 raise Problem(404, "Профиль не найден.")
             if p["id"] == self.user["id"]:
                 self.redirect("/profile")
                 return
             fav=self.db.execute("SELECT 1 FROM favorites WHERE owner=? AND person=?", (self.user["id"],p["id"])).fetchone()
-            self.page(p["name"],f'<div class="pilot-panel"><p>{esc(p["role"])} · {esc(p["city"])}</p><p>{esc(p["specialties"])}</p><p class="pilot-text">{esc(p["bio"])}</p><p>Стоимость: {esc(p["rate"] if p["rate"] is not None else "обсуждается")}{" ₽/час" if p["rate"] is not None else ""}{" · TFP" if p["tfp"] else ""}</p><a class="primary" href="/people/{p["id"]}/invite">Предложить съемку</a>'+self.form(f'/people/{p["id"]}/favorite',"","Убрать из избранного" if fav else "В избранное")+'</div>'+self.professional_show(p))
+            self.page(p["name"],f'<div class="pilot-panel"><p>{esc(p["role"])} · {esc(p["city"])}</p><p>{esc(p["specialties"])}</p><p class="pilot-text">{esc(p["bio"])}</p><p>Стоимость: {esc(p["rate"] if p["rate"] is not None else "обсуждается")}{" ₽/час" if p["rate"] is not None else ""}{" · TFP" if p["tfp"] else ""}</p><a class="primary" href="/people/{p["id"]}/invite">Предложить съемку</a> <a class="pilot-secondary" href="/people/{p["id"]}/dialog">Написать</a> <a class="pilot-secondary" href="/people/{p["id"]}/report">Пожаловаться</a>'+self.form(f'/people/{p["id"]}/favorite',"","Убрать из избранного" if fav else "В избранное")+'</div>'+self.professional_show(p)+'<div class="pilot-panel">'+self.form(f'/people/{p["id"]}/block','<label><input type="checkbox" name="confirm" value="1" required> Заблокировать профиль</label>',"Заблокировать")+'</div>')
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})/invite", path):
             p=self.db.execute("SELECT id,name,role,city FROM users WHERE id=? AND id!=?",(int(match[1]),self.user["id"])).fetchone()
-            if not p:
+            if not p or com.blocked(self.db,self.user["id"],p["id"]):
                 raise Problem(404,"Профиль не найден.")
             self.page("Предложить съемку",'<div class="pilot-panel"><p>Получатель: '+esc(p["name"])+'</p>'+self.form(f'/people/{p["id"]}/invite',self.terms_form({"role":p["role"],"city":p["city"],"duration":"60","currency":"RUB","format":"discuss"}),"Отправить предложение")+'</div>')
             return
@@ -312,7 +320,7 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
         if match:=re.fullmatch(r"/shoots/([0-9]{1,18})(/edit)?",path):
             s=self.shoot(int(match[1]))
             if match[2]:
-                if s["organizer"] != self.user["id"] or s["status"] not in ("pending","confirmed"):
+                if s["organizer"] != self.user["id"] or s["status"] not in ("pending","confirmed") or com.blocked(self.db,s["organizer"],s["recipient"]):
                     raise Problem(403,"Нельзя изменять условия этой съемки.")
                 self.page("Изменить условия",'<div class="pilot-panel">'+self.form(f'/shoots/{s["id"]}/edit',f'<input type="hidden" name="revision" value="{s["revision"]}">'+self.terms_form(json.loads(s["terms"])),"Сохранить условия")+'</div>')
             else:
@@ -341,13 +349,15 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
         desc=''.join(f'<dt>{esc(LABELS[k])}</dt><dd>{esc(FORMATS.get(v,v) if k=="format" else v)}</dd>' for k,v in t.items() if k!="title" and v)
         actions=""
         organizer=s["organizer"]==self.user["id"]
+        restricted=com.blocked(self.db,s["organizer"],s["recipient"])
         opts=[]
         if s["status"]=="pending" and not organizer:
-            opts=[("accept","Принять",False),("decline","Отклонить",True)]
+            opts=[("decline","Отклонить",True)] if restricted else [("accept","Принять",False),("decline","Отклонить",True)]
         if s["status"] in ("pending","confirmed") and organizer:
             opts.append(("cancel","Отменить",True))
-            actions+=f'<a class="pilot-secondary" href="/shoots/{s["id"]}/edit">Изменить условия</a>'
-        if s["status"]=="confirmed" and organizer:
+            if not restricted:
+                actions+=f'<a class="pilot-secondary" href="/shoots/{s["id"]}/edit">Изменить условия</a>'
+        if s["status"]=="confirmed" and organizer and not restricted:
             opts.append(("complete","Завершить съемку",False))
         for action,label,reason in opts:
             inner=f'<input type="hidden" name="revision" value="{s["revision"]}"><input type="hidden" name="action" value="{action}">'
@@ -359,7 +369,7 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
         events=''.join(f'<li>{esc(names.get(h["action"],h["action"]))} · {esc(h["name"])} · версия {h["revision"]}'+(f'<p>{esc(h["note"])}</p>' if h["note"] else '')+'</li>' for h in history)
         messages=self.db.execute("SELECT m.*,u.name FROM messages m JOIN users u ON u.id=m.sender WHERE shoot_id=? ORDER BY m.id DESC LIMIT 100",(s["id"],)).fetchall()
         bubbles=''.join(f'<div class="pilot-message"><strong>{esc(m["name"])}</strong><p>{esc(m["body"])}</p></div>' for m in reversed(messages))
-        chat=self.form(f'/shoots/{s["id"]}/message',field("body","Сообщение",kind="textarea",required=True,limit=2000),"Отправить сообщение")
+        chat=self.form(f'/shoots/{s["id"]}/message',field("body","Сообщение",kind="textarea",required=True,limit=2000),"Отправить сообщение") if not restricted else "<p>Новые сообщения недоступны из-за блокировки. История сохранена.</p>"
         self.page(t["title"],f'<div class="pilot-panel"><span class="tag">{esc(STATES[s["status"]])}</span><p>{esc(s["organizer_name"])} ↔ {esc(s["recipient_name"])}</p><dl class="pilot-terms">{desc}</dl><div class="pilot-actions">{actions}</div></div><div class="pilot-panel"><h2>Обсуждение</h2>{bubbles or "<p>Сообщений пока нет.</p>"}{chat}</div><div class="pilot-panel"><h2>История согласования</h2><ol class="pilot-history">{events}</ol></div>')
 
     def post(self,path,f):
@@ -404,7 +414,7 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
             return
         require_user(self.user)
         uid=self.user["id"]
-        if self.professional_post(path,f) or self.casting_post(path,f):
+        if self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f):
             return
         if path=="/logout":
             self.rotate_session(None)
@@ -425,6 +435,8 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
             if pid==uid or not self.db.execute("SELECT 1 FROM users WHERE id=?",(pid,)).fetchone():
                 raise Problem(404,"Профиль не найден.")
             self.db.execute("BEGIN IMMEDIATE")
+            if com.blocked(self.db,uid,pid):
+                raise Problem(404,"Профиль не найден.")
             if match[2]=="favorite":
                 old=self.db.execute("DELETE FROM favorites WHERE owner=? AND person=?",(uid,pid))
                 if not old.rowcount:
@@ -437,6 +449,7 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
                 cursor=self.db.execute("INSERT INTO shoots(organizer,recipient,terms,status,updated_at) VALUES (?,?,?,'pending',?)",(uid,pid,json.dumps(terms,ensure_ascii=False),now))
                 sid=cursor.lastrowid
                 self.add_history(sid,"created",1,"",{},now)
+                com.notify(self.db,pid,uid,"shoot_invite","Новое предложение съемки",f"/shoots/{sid}",now)
                 self.db.commit()
                 self.redirect(f"/shoots/{sid}")
             return
@@ -445,11 +458,16 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
             self.db.execute("BEGIN IMMEDIATE")
             s=self.shoot(sid)
             now=int(time.time())
+            peer=s["recipient"] if uid==s["organizer"] else s["organizer"]
+            restricted=com.blocked(self.db,uid,peer)
             if match[2]=="message":
+                if restricted:
+                    raise Problem(403,"Новые сообщения недоступны.")
                 body=f.get("body","").strip()
                 if not 1<=len(body)<=2000:
                     raise Problem(400,"Сообщение должно содержать от 1 до 2000 символов.")
                 self.db.execute("INSERT INTO messages(shoot_id,sender,body,at) VALUES (?,?,?,?)",(sid,uid,body,now))
+                com.notify(self.db,peer,uid,"shoot_message","Новое обсуждение съемки",f"/shoots/{sid}",now)
                 self.db.commit()
                 self.redirect(f"/shoots/{sid}")
                 return
@@ -459,7 +477,7 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
             rev=s["revision"]+1
             old_terms=json.loads(s["terms"])
             if match[2]=="edit":
-                if not is_organizer or s["status"] not in ("pending","confirmed"):
+                if not is_organizer or restricted or s["status"] not in ("pending","confirmed"):
                     raise Problem(403,"Изменять условия может только организатор.")
                 terms=validate_terms(f)
                 changes={k:{"from":old_terms[k],"to":v} for k,v in terms.items() if old_terms[k]!=v}
@@ -471,17 +489,19 @@ class Handler(ProfileViews, CastingViews, BaseHTTPRequestHandler):
                 state="pending" if reapproval else s["status"]
                 self.db.execute("UPDATE shoots SET terms=?,status=?,revision=?,updated_at=? WHERE id=?",(json.dumps(terms,ensure_ascii=False),state,rev,now,sid))
                 self.add_history(sid,"reapproval" if reapproval else "edit",rev,"",changes,now)
+                com.notify(self.db,peer,uid,"shoot_changed","Нужно повторное согласование" if reapproval else "Условия съемки изменены",f"/shoots/{sid}",now)
             else:
                 action=f.get("action","")
                 allowed={"accept":(False,("pending",),"confirmed"),"decline":(False,("pending",),"cancelled"),"cancel":(True,("pending","confirmed"),"cancelled"),"complete":(True,("confirmed",),"completed")}
                 rule=allowed.get(action)
-                if not rule or rule[0]!=is_organizer or s["status"] not in rule[1]:
+                if not rule or rule[0]!=is_organizer or s["status"] not in rule[1] or (restricted and action not in ("decline","cancel")):
                     raise Problem(403,"Это действие недоступно для твоей роли или текущего статуса.")
                 note=f.get("note","").strip()
                 if len(note)>1000 or (action in ("decline","cancel") and not note):
                     raise Problem(400,"Укажи причину до 1000 символов.")
                 self.db.execute("UPDATE shoots SET status=?,revision=?,updated_at=? WHERE id=?",(rule[2],rev,now,sid))
                 self.add_history(sid,action,rev,note,{},now)
+                com.notify(self.db,peer,uid,"shoot_closed" if action in ("decline","cancel") else "shoot_status",{"accept":"Съемка подтверждена","decline":"Предложение отклонено","cancel":"Съемка отменена","complete":"Съемка завершена"}[action],f"/shoots/{sid}",now)
             self.db.commit()
             self.redirect(f"/shoots/{sid}")
             return
