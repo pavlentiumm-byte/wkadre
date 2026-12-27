@@ -120,6 +120,66 @@ class PilotTests(unittest.TestCase):
         self.assertIn("Отменена",self.a.request("/shoots/1")[1])
         self.assertNotIn("Test shoot",self.a.request("/calendar")[1])
 
+    def test_professional_profile_services_and_portfolio(self):
+        import io
+        from PIL import Image
+        status,_=self.b.request("/profile",{"name":"Bob test","role":"Модель","city":"Test only","specialties":"Fashion","bio":"Synthetic","rate":"3000","tfp":"1"})
+        self.assertEqual(status,200)
+        self.assertEqual(self.b.request("/profile/details",{"detail_height":"260"})[0],400)
+        self.assertEqual(self.b.request("/profile/details",{"detail_height":"176","detail_experience":"3","detail_hair":"Black","detail_turnaround":"7"})[0],200)
+        self.assertIn("176",self.a.request("/people/2")[1])
+        self.assertNotIn("7 дней",self.a.request("/people/2")[1])
+        role=urllib.parse.quote("Модель")
+        self.assertIn("Bob test",self.a.request("/?role="+role+"&min_height=175&max_rate=3500")[1])
+        self.assertNotIn("Bob test",self.a.request("/?role="+role+"&min_height=180")[1])
+        self.assertNotIn("Bob test",self.a.request("/?role="+role+"&max_rate=2500")[1])
+        self.assertEqual(self.b.request("/services",{"title":"Test shoot","description":"5 images","price":"3000","duration":"90"})[0],200)
+        self.assertIn("Test shoot",self.a.request("/people/2")[1])
+        self.assertEqual(self.a.request("/services/1/edit",{"title":"forged","description":"","price":"1","duration":"15"})[0],404)
+        self.assertEqual(self.b.request("/services/1/edit",{"title":"Updated service","description":"6 images","price":"4000","duration":"90"})[0],200)
+        self.assertIn("4000 ₽",self.a.request("/people/2")[1])
+        self.assertEqual(self.b.request("/portfolio",{"title":"Synthetic snaps","kind":"snaps","description":"test only","credits":"Synthetic team"})[0],200)
+        self.assertEqual(self.a.request("/portfolio/1/edit",{"title":"forged","kind":"portfolio","description":"","credits":""})[0],404)
+        self.assertIn("Synthetic snaps",self.a.request("/people/2")[1])
+        def upload(client,raw,name="test.png",caption="Synthetic photo",csrf=None):
+            boundary="WkadreTestBoundary123"
+            token=client.csrf if csrf is None else csrf
+            data=(f"--{boundary}\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n{token}\r\n"
+                  f"--{boundary}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n{caption}\r\n"
+                  f"--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"{name}\"\r\nContent-Type: image/png\r\n\r\n").encode()+raw+f"\r\n--{boundary}--\r\n".encode()
+            req=urllib.request.Request(client.base+"/portfolio/1/upload",data,{"Content-Type":"multipart/form-data; boundary="+boundary})
+            try:
+                response=client.opener.open(req,timeout=5)
+            except urllib.error.HTTPError as error:
+                response=error
+            with response:
+                return response.status,response.read().decode()
+        buf=io.BytesIO()
+        Image.new("RGB",(2000,1100),"red").save(buf,"PNG")
+        raw=buf.getvalue()
+        self.assertEqual(upload(self.a,raw)[0],404)
+        self.assertEqual(upload(self.b,raw,csrf="invalid")[0],403)
+        self.assertEqual(upload(self.b,b"<svg onload='alert(1)'/>","malicious.png")[0],400)
+        self.assertEqual(upload(self.b,raw,name="../../private.png",caption="<script>test</script>")[0],200)
+        page=self.a.request("/portfolio/1")[1]
+        self.assertIn("/portfolio/images/1",page)
+        self.assertIn("&lt;script&gt;test&lt;/script&gt;",page)
+        with self.a.opener.open(self.base+"/portfolio/images/1") as response:
+            self.assertEqual(response.headers.get_content_type(),"image/jpeg")
+            jpeg=Image.open(io.BytesIO(response.read()))
+            self.assertEqual(jpeg.format,"JPEG")
+            self.assertLessEqual(max(jpeg.size),1600)
+        guest=Client(self.base)
+        self.assertEqual(guest.request("/portfolio/images/1")[0],401)
+        self.assertEqual(self.a.request("/portfolio/images/1/delete",{"confirm":"1"})[0],404)
+        self.assertEqual(self.b.request("/portfolio/images/1/delete",{"confirm":"0"})[0],400)
+        self.assertEqual(self.b.request("/portfolio/images/1/delete",{"confirm":"1"})[0],200)
+        self.assertEqual(self.a.request("/portfolio/images/1")[0],404)
+        self.assertEqual(self.b.request("/portfolio/1/delete",{"confirm":"1"})[0],200)
+        self.assertEqual(self.a.request("/portfolio/1")[0],404)
+        self.assertEqual(self.b.request("/services/1/delete",{"confirm":"1"})[0],200)
+        self.assertNotIn("Updated service",self.a.request("/people/2")[1])
+
     def test_demo_and_private_files(self):
         self.assertIn("app.js",self.a.request("/demo/")[1])
         self.assertEqual(self.a.request("/demo/app.js")[0],200)

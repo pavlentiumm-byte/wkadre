@@ -36,3 +36,12 @@ nav a span{font-size:19px;width:22px;text-align:center}
 .pilot-message p{white-space:pre-wrap;margin:6px 0 0}
 @media(max-width:800px){nav a{font-size:0;justify-content:center}nav a span{font-size:22px}.pilot-auth,.pilot-list{grid-template-columns:1fr}}
 @media(max-width:560px){nav a{font-size:9px;display:flex;flex-direction:column;gap:3px;padding:6px 3px;text-align:center}nav a span{width:auto}.pilot-header{gap:6px}.pilot-panel{padding:16px}.pilot-terms{grid-template-columns:100px minmax(0,1fr)}.pilot-filters{gap:8px}.pilot-person .pilot-avatar{height:120px;font-size:46px}}
+.pilot-cover{display:block;width:100%;height:230px;object-fit:cover;background:#ddd}
+.pilot-service{padding:16px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.pilot-service:last-child{border-bottom:0}
+.pilot-service h3{margin:8px 0;font-size:17px}
+.pilot-gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:12px 0}
+.pilot-gallery figure{margin:0;min-width:0}
+.pilot-gallery img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;display:block;background:#eee}
+.pilot-gallery figcaption{font-size:11px;color:var(--muted);padding:5px 0;overflow-wrap:anywhere}
+@media(max-width:560px){.pilot-cover{height:160px}.pilot-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}

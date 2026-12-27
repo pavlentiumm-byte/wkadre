@@ -40,7 +40,10 @@ async function run(){
   await b.locator('[name=specialties]').fill('Fashion, портрет');
   await b.locator('[name=rate]').fill('3000');
   await b.locator('[name=tfp]').check();
-  await b.getByRole('button',{name:'Сохранить'}).click();
+  await b.locator('form[action="/profile"]').getByRole('button',{name:'Сохранить',exact:true}).click();
+  const details=b.locator('form[action="/profile/details"]');
+  await details.locator('[name=detail_height]').fill('176');
+  await details.getByRole('button',{name:'Сохранить',exact:true}).click();
   await a.goto(base);
   await a.locator('[name=role]').selectOption('Модель');
   await a.getByRole('button',{name:'Найти'}).click();
