@@ -14,12 +14,13 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from server import profiles, castings, communication as com, teams
+from server import profiles, castings, communication as com, teams, design
 from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
 from server.casting_views import CastingViews
 from server.communication_views import CommunicationViews
 from server.team_views import TeamViews
+from server.design import DesignViews
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BODY = 24_000
@@ -88,9 +89,10 @@ def init_db(path):
         db.executescript(castings.SCHEMA)
         db.executescript(com.SCHEMA)
         db.executescript(teams.SCHEMA)
+        db.executescript(design.SCHEMA)
     path.chmod(0o600)
 
-class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, BaseHTTPRequestHandler):
+class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -155,25 +157,33 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, BaseHTT
 
     def page(self, title, body, status=200):
         user = self.user
-        nav = [("/", "◉", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉", "Сообщения"), ("/teams", "♧", "Команды"),
+        nav = [("/", "◉", "Главная"), ("/catalog", "⌕", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉︎", "Сообщения"), ("/teams", "♧", "Команды"),
                ("/favorites", "♡", "Избранное"), ("/profile", "○", "Профиль")] if user else [("/", "◉", "Главная"), ("/login", "○", "Вход")]
-        links = "".join(f'<a href="{href}"><span aria-hidden="true">{icon}</span>{label}</a>' for href,icon,label in nav)
+        route=urlsplit(self.path).path
+        if route=="/" and urlsplit(self.path).query and user:
+            route="/catalog"
+        active="/catalog" if route.startswith("/people") else "/profile" if route.startswith(("/services","/portfolio","/blocks","/settings")) else "/"+route.split("/")[1]
+        mobile_primary=("/", "/catalog", "/castings", "/dialogs", "/profile", "/login")
+        links = "".join(f'<a href="{href}" class="{"pilot-nav-active" if href==active else ""}{" pilot-nav-extra" if href not in mobile_primary else ""}"'+(' aria-current="page"' if href==active else '')+f'>{design.nav_icon(href)}{label}</a>' for href,icon,label in nav)
+        quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a></nav>' if user else ""
+        prefs=design.appearance(self.db,user)
+        intro="" if title in ("Главная","Творчество начинается здесь") else f'<section class="intro"><span class="eyebrow">ВКАДРЕ / РАБОЧИЙ ПИЛОТ</span><h1>{esc(title)}</h1></section>'
         header = self.form("/logout", "", "Выйти") if user else '<a href="/login">Войти</a>'
-        identity = f'<span>{esc(user["name"])}</span>' if user else ""
+        identity = f'<a class="pilot-account" href="/profile">{esc(user["name"])}</a>' if user else ""
         if user:
             unread=self.db.execute("SELECT COUNT(*) FROM notifications WHERE recipient=? AND read_at IS NULL",(user["id"],)).fetchone()[0]
             identity+=f'<a class="pilot-notification-link" href="/notifications" aria-label="Уведомления: {unread}">Уведомления ({unread})</a>' 
-        self.send_content(status, f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{esc(title)} - ВКадре</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/pilot.css"></head><body>
-<aside><a class="logo" href="/">◉ ВКадре</a><div class="city">Творческое сообщество · 18+</div><div class="nav-title">РАБОЧИЙ ПИЛОТ</div><nav aria-label="Главное меню">{links}</nav><div class="side-note">✧<br>Создавай вместе.<small><a href="/demo/">Открыть исходный локальный демо-сайт</a></small></div></aside>
-<main><header><div><a class="mobile-logo" href="/">ВКадре</a><span> / {esc(title)}</span></div><div class="pilot-header">{identity}{header}</div></header>
+        self.send_content(status, f'''<!doctype html><html lang="ru" data-palette="{esc(prefs["palette"])}" data-theme="{esc(prefs["theme"])}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(title)} - ВКадре</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/pilot.css"><link rel="stylesheet" href="/pilot-design.css"></head><body>
+<a class="pilot-skip" href="#main-content">Перейти к содержанию</a><aside><a class="logo" href="/">◉ ВКадре</a><div class="city">Творческое сообщество · 18+</div><div class="nav-title">РАБОЧИЙ ПИЛОТ</div><nav aria-label="Главное меню">{links}</nav><div class="side-note">✧<br>Создавай вместе.<small><a href="/demo/">Открыть исходный локальный демо-сайт</a></small></div></aside>
+<main id="main-content" tabindex="-1"><header><div class="pilot-breadcrumb"><a class="mobile-logo" href="/">ВКадре</a><span>Сообщество / {esc(title)}</span></div><div class="pilot-header">{identity}{header}</div></header>{quick}
 <div class="pilot-warning">Закрытый тестовый режим. Используй вымышленные профили и условия, не вводи реальные персональные данные. <a href="/demo/">Демоверсия</a></div>
-<section class="intro"><span class="eyebrow">ВКАДРЕ / РАБОЧИЙ ПИЛОТ</span><h1>{esc(title)}</h1></section>
+{intro}
 {body}<footer><span>◉ Хорошие кадры начинаются с хороших знакомств.</span><span>Создавай вместе ↗</span></footer></main></body></html>''')
 
     def safe_static(self, path):
-        if path in ("/styles.css", "/pilot.css"):
-            target = ROOT / ("server/pilot.css" if path == "/pilot.css" else "styles.css")
+        if path in ("/styles.css", "/pilot.css","/pilot-design.css"):
+            target = ROOT / (("server/"+path[1:]) if path != "/styles.css" else "styles.css")
         elif path == "/demo/":
             target = ROOT / "index.html"
         elif path.startswith("/demo/"):
@@ -246,12 +256,15 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, BaseHTT
             if self.user:
                 self.redirect("/")
                 return
-            self.page("Творчество начинается здесь", '<div class="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'</section><section class="pilot-panel"><h2>Новый тестовый аккаунт</h2><p>Логин латиницей, пароль от 10 символов. Настоящие данные не нужны.</p>'+self.form("/register",field("username","Логин",required=True,limit=32)+field("name","Псевдоним",required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES])+field("password","Пароль",kind="password",required=True,limit=128),"Создать аккаунт")+'</section></div>')
+            self.page("Творчество начинается здесь", design.landing_hero(False)+'<div class="pilot-auth" id="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'</section><section class="pilot-panel"><h2>Новый тестовый аккаунт</h2><p>Логин латиницей, пароль от 10 символов. Настоящие данные не нужны.</p>'+self.form("/register",field("username","Логин",required=True,limit=32)+field("name","Псевдоним",required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES])+field("password","Пароль",kind="password",required=True,limit=128),"Создать аккаунт")+'</section></div>')
             return
         require_user(self.user)
         if self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
             return
-        if path in ("/", "/favorites"):
+        if path=="/" and not query:
+            self.dashboard()
+            return
+        if path in ("/", "/catalog", "/favorites"):
             q = query.get("q","")[:100].casefold()
             role, city, tfp = query.get("role",""), query.get("city","")[:100].casefold(), query.get("tfp","")
             rows = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id != ? ORDER BY id DESC LIMIT 500", (self.user["id"],)).fetchall()
@@ -279,19 +292,19 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, BaseHTT
                     continue
                 rate = f'от {p["rate"]} ₽/час' if p["rate"] is not None else "Цена обсуждается"
                 cover=self.db.execute("SELECT i.id FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id WHERE p.user_id=? ORDER BY i.id LIMIT 1",(p["id"],)).fetchone()
-                portrait=f'<img class="pilot-cover" src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио">' if cover else f'<div class="pilot-avatar" aria-hidden="true">{esc(p["name"][:1].upper())}</div>'
+                portrait=f'<img class="pilot-cover" src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио">' if cover else f'<div class="pilot-avatar" aria-hidden="true"><span>{esc(p["name"][:1].upper())}</span><small>Без фото</small></div>'
                 extra=f' · {esc(details["height"])} см' if details.get("height") else ''
                 cards.append(f'<article class="card pilot-person">{portrait}<div class="card-info"><a class="person-name" href="/people/{p["id"]}">{esc(p["name"])}</a><p class="location">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}{extra}</p><p>{esc(p["specialties"] or "Специализация не указана")}</p><p>{esc(rate)}'+(' · TFP' if p["tfp"] else '')+f'</p><a class="primary" href="/people/{p["id"]}">Открыть профиль</a></div></article>')
             role_filter=field("min_height","Рост от, см",query.get("min_height",""),limit=3) if role=="Модель" else field("max_turnaround","Срок обработки до, дней",query.get("max_turnaround",""),limit=3) if role in ("Фотограф","Видеограф") else ""
-            search = '<form class="pilot-filters" method="get">'+field("q","Поиск",query.get("q",""),limit=100)+select("role","Профессия",[("","Все")]+[(r,r) for r in ROLES],role)+field("city","Город",query.get("city",""),limit=100)+field("max_rate","Цена до, ₽/час",query.get("max_rate",""),limit=9)+role_filter+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if tfp else ""}> TFP</label><button class="primary">Найти</button></form>'
-            self.page("Избранное" if path=="/favorites" else "Найди свою команду", search+f'<p class="results">Найдено: {len(cards)}</p><div class="grid">'+("".join(cards) or '<p class="empty">Пока нет подходящих профилей.</p>')+'</div>')
+            search = f'<form class="pilot-filters" action="{"/favorites" if path=="/favorites" else "/catalog"}" method="get">'+field("q","Поиск",query.get("q",""),limit=100)+select("role","Профессия",[("","Все")]+[(r,r) for r in ROLES],role)+field("city","Город",query.get("city",""),limit=100)+field("max_rate","Цена до, ₽/час",query.get("max_rate",""),limit=9)+role_filter+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if tfp else ""}> TFP</label><button class="primary">Найти</button></form>'
+            self.page("Избранное" if path=="/favorites" else "Найди свою команду", '<p class="pilot-catalog-intro">Реальные тестовые профили участников. Выбери профессию и город, затем сравни условия сотрудничества.</p>'+search+f'<p class="results">Найдено: {len(cards)}</p><div class="grid">'+("".join(cards) or '<p class="empty">Пока нет подходящих профилей.</p>')+'</div>')
             return
         if path == "/profile":
             u=self.user
             profile = field("name","Псевдоним",u["name"],required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES],u["role"])+field("city","Город",u["city"],limit=100)+field("specialties","Жанры и специализация",u["specialties"],limit=200)+field("bio","О себе",u["bio"],"textarea",limit=2000)+field("rate","Стоимость в ₽/час",u["rate"] if u["rate"] is not None else "",limit=9)+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if u["tfp"] else ""}> Готовность к TFP</label>'
             details=profiles.get_details(self.db,u["id"],u["role"])
             detail_form=''.join(field("detail_"+k,label,details.get(k,""),limit=limit) for k,(label,limit,bounds) in profiles.fields_for(u["role"]).items())
-            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a></div>')
+            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>')
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})", path):
             p = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id=?", (int(match[1]),)).fetchone()
@@ -301,7 +314,13 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, BaseHTT
                 self.redirect("/profile")
                 return
             fav=self.db.execute("SELECT 1 FROM favorites WHERE owner=? AND person=?", (self.user["id"],p["id"])).fetchone()
-            self.page(p["name"],f'<div class="pilot-panel"><p>{esc(p["role"])} · {esc(p["city"])}</p><p>{esc(p["specialties"])}</p><p class="pilot-text">{esc(p["bio"])}</p><p>Стоимость: {esc(p["rate"] if p["rate"] is not None else "обсуждается")}{" ₽/час" if p["rate"] is not None else ""}{" · TFP" if p["tfp"] else ""}</p><a class="primary" href="/people/{p["id"]}/invite">Предложить съемку</a> <a class="pilot-secondary" href="/people/{p["id"]}/dialog">Написать</a> <a class="pilot-secondary" href="/people/{p["id"]}/report">Пожаловаться</a>'+self.form(f'/people/{p["id"]}/favorite',"","Убрать из избранного" if fav else "В избранное")+'</div>'+self.professional_show(p)+'<div class="pilot-panel">'+self.form(f'/people/{p["id"]}/block','<label><input type="checkbox" name="confirm" value="1" required> Заблокировать профиль</label>',"Заблокировать")+'</div>')
+            cover=self.db.execute("SELECT i.id FROM portfolio_images i JOIN portfolio_projects pr ON pr.id=i.project_id WHERE pr.user_id=? ORDER BY i.id LIMIT 1",(p["id"],)).fetchone()
+            media=f'<figure class="pilot-profile-cover"><img src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио"><figcaption>Работа из портфолио</figcaption></figure>' if cover else f'<div class="pilot-profile-placeholder"><span>{esc(p["name"][:1].upper())}</span><small>Фото пока нет</small></div>'
+            rate=f'от {p["rate"]} ₽/час' if p["rate"] is not None else "Цена обсуждается"
+            meta=f'<p class="pilot-profile-role">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}</p><div class="pilot-profile-tags"><span class="tag">{esc(rate)}</span>'+('<span class="tag">TFP</span>' if p["tfp"] else '')+'</div>'
+            hero=f'<section class="pilot-panel pilot-profile-hero">{media}<div class="pilot-profile-copy">{meta}<h2>{esc(p["specialties"] or "Творческая работа")}</h2><p class="pilot-text">{esc(p["bio"] or "Пользователь пока не добавил описание.")}</p><div class="pilot-profile-actions"><a class="primary" href="/people/{p["id"]}/invite">Предложить съемку</a><a class="pilot-secondary" href="/people/{p["id"]}/dialog">Написать</a></div>'+self.form(f'/people/{p["id"]}/favorite',"","Убрать из избранного" if fav else "В избранное")+'</div></section>'
+            safety=f'<section class="pilot-panel pilot-safety"><h2>Безопасность</h2><a class="pilot-secondary" href="/people/{p["id"]}/report">Пожаловаться</a>'+self.form(f'/people/{p["id"]}/block','<label><input type="checkbox" name="confirm" value="1" required> Заблокировать профиль</label>',"Заблокировать")+'</section>'
+            self.page(p["name"],hero+self.professional_show(p)+safety)
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})/invite", path):
             p=self.db.execute("SELECT id,name,role,city FROM users WHERE id=? AND id!=?",(int(match[1]),self.user["id"])).fetchone()
@@ -416,7 +435,7 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, BaseHTT
             return
         require_user(self.user)
         uid=self.user["id"]
-        if self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f):
+        if self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
             return
         if path=="/logout":
             self.rotate_session(None)

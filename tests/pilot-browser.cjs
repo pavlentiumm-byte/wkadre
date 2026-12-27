@@ -44,7 +44,7 @@ async function run(){
   const details=b.locator('form[action="/profile/details"]');
   await details.locator('[name=detail_height]').fill('176');
   await details.getByRole('button',{name:'Сохранить',exact:true}).click();
-  await a.goto(base);
+  await a.goto(new URL('/catalog',base).href);
   await a.locator('[name=role]').selectOption('Модель');
   await a.getByRole('button',{name:'Найти'}).click();
   await a.getByRole('link',{name:'Test Bob',exact:true}).click();
@@ -137,8 +137,8 @@ async function run(){
   await a.goto(new URL('/people/2',base).href);
   assert.match(await a.locator('main').innerText(),/Studio portrait service/);
   assert.match(await a.locator('main').innerText(),/Synthetic editorial series/);
-  await a.locator('img[src="/portfolio/images/1"]').waitFor({state:'visible'});
-  assert.ok(await a.locator('img[src="/portfolio/images/1"]').evaluate(img=>img.complete&&img.naturalWidth>0));
+  await a.locator('img[src="/portfolio/images/1"]').first().waitFor({state:'visible'});
+  assert.ok(await a.locator('img[src="/portfolio/images/1"]').first().evaluate(img=>img.complete&&img.naturalWidth>0));
   const shotDir=process.env.WKADRE_TEST_SHOTS;
   if(shotDir){fs.mkdirSync(shotDir,{recursive:true});await a.screenshot({path:path.join(shotDir,'desktop-profile.png'),fullPage:true});}
   // Casting -> applicant -> actual invitation, not a simulated accept.
@@ -201,18 +201,43 @@ async function run(){
   assert.equal((await c.goto(teamUrl)).status(),404);
   if(shotDir){await a.screenshot({path:path.join(shotDir,'desktop-team.png'),fullPage:true});await b.screenshot({path:path.join(shotDir,'mobile-team.png'),fullPage:true});}
   for(const p of [a,b,c]) {
-    for(const route of ['/','/castings','/teams','/dialogs','/notifications','/profile']) {
+    for(const route of ['/','/catalog','/castings','/teams','/dialogs','/notifications','/profile']) {
       const result=await p.goto(new URL(route,base).href);
       assert.equal(result.status(),200);
+      assert.equal(await p.getByRole('heading',{level:1}).count(),1,`single H1 on ${route}`);
       assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),`horizontal page overflow on ${route} at ${p.viewportSize().width}`);
     }
   }
-  if(shotDir){await b.goto(base);await b.screenshot({path:path.join(shotDir,'mobile-catalog.png'),fullPage:true});}
+  if(shotDir){
+    await a.goto(base);await a.screenshot({path:path.join(shotDir,'desktop-home.png'),fullPage:true});
+    await b.goto(base);await b.screenshot({path:path.join(shotDir,'mobile-home.png'),fullPage:true});
+    await b.goto(new URL('/catalog',base).href);await b.screenshot({path:path.join(shotDir,'mobile-catalog.png'),fullPage:true});
+  }
+  for(const palette of ['sage','sand','slate']) for(const theme of ['light','dark']){
+    await b.goto(new URL('/profile',base).href);
+    const appearance=b.locator('form[action="/settings/appearance"]');
+    await appearance.locator('[name=palette]').selectOption(palette);
+    await appearance.locator('[name=theme]').selectOption(theme);
+    await appearance.getByRole('button',{name:'Сохранить оформление'}).click();
+    await b.goto(base);
+    assert.equal(await b.locator('html').getAttribute('data-palette'),palette);
+    assert.equal(await b.locator('html').getAttribute('data-theme'),theme);
+    assert.ok(await b.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+    if(shotDir&&palette==='sage'&&theme==='dark')await b.screenshot({path:path.join(shotDir,'mobile-home-dark.png'),fullPage:true});
+  }
+  // Appearance is account-specific; another session does not inherit it.
+  await a.goto(base);assert.equal(await a.locator('html').getAttribute('data-theme'),'light');
+  await a.keyboard.press('Tab');
+  assert.equal(await a.evaluate(()=>document.activeElement?.getAttribute('href')),'#main-content');
+  await a.keyboard.press('Enter');
+  assert.equal(await a.evaluate(()=>document.activeElement?.id),'main-content');
+  const coverImages=await a.locator('.pilot-hero-images img').evaluateAll(images=>images.every(im=>im.complete&&im.naturalWidth>0));
+  assert.ok(coverImages,'original hero illustrations load');
   // Original static demo remains accessible and loads its JS.
   await c.goto(new URL('/demo/',base).href);
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
-  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout and unchanged demo');
+  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations and unchanged demo');
  } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});

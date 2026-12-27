@@ -291,8 +291,8 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.b.request("/people/1/report",{"reason":"Спам","description":"Duplicate"})[0],409)
         self.assertEqual(self.b.request("/people/1/block",{"confirm":"0"})[0],400)
         self.assertEqual(self.b.request("/people/1/block",{"confirm":"1"})[0],200)
-        self.assertNotIn("Alice test",self.b.request("/")[1])
-        self.assertNotIn("Bob test",self.a.request("/")[1])
+        self.assertNotIn("Alice test",self.b.request("/catalog")[1])
+        self.assertNotIn("Bob test",self.a.request("/catalog")[1])
         self.assertEqual(self.a.request("/people/2")[0],404)
         self.assertEqual(self.a.request("/people/2/invite",self.terms)[0],404)
         self.assertEqual(self.a.request("/people/2/dialog",{"body":"new forbidden message"})[0],403)
@@ -413,6 +413,18 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.c.request("/teams/1/leave",{"confirm":"1"})[0],200)
         self.assertIn("Hidden brief",self.b.request("/teams/1")[1])
         self.assertEqual(self.a.request("/teams/1/invite",{"person":"3","role":"Стилист"})[0],409)
+
+    def test_appearance_is_validated_and_account_specific(self):
+        self.assertIn('data-palette="sage" data-theme="light"',self.a.request("/")[1])
+        self.assertEqual(self.a.request("/settings/appearance",{"palette":"<script>bad</script>","theme":"dark"})[0],400)
+        self.assertEqual(self.a.request("/settings/appearance",{"palette":"sand","theme":"dark"})[0],200)
+        self.assertIn('data-palette="sand" data-theme="dark"',self.a.request("/")[1])
+        self.assertIn('data-palette="sage" data-theme="light"',self.b.request("/")[1])
+        self.a.request("/logout",{})
+        self.a.request("/login",{"username":"alice","password":"test-password-123"})
+        self.assertIn('data-palette="sand" data-theme="dark"',self.a.request("/")[1])
+        self.assertIn("Твои люди.",self.a.request("/")[1])
+        self.assertIn("Найди свою команду",self.a.request("/catalog")[1])
 
     def test_demo_and_private_files(self):
         self.assertIn("app.js",self.a.request("/demo/")[1])
