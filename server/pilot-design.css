@@ -121,3 +121,7 @@ main :is(h1,h2,h3){overflow-wrap:anywhere}
 .pilot-header .primary,.pilot-notification-link,.pilot-account{min-height:44px}
 
 .recovery-code { overflow-wrap: anywhere; user-select: all; }
+.pilot-match-reasons { font-weight: 600; color: var(--accent); }
+.pilot-conflict { border: 1px solid currentColor; border-radius: .75rem; padding: 1rem; font-weight: 600; }
+
+#availability { scroll-margin-top: 20px; margin-top: 24px; }

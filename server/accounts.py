@@ -62,6 +62,7 @@ def own_export(db,uid):
         "my_team_messages":rows("SELECT team_id,body,created_at FROM team_messages WHERE author=?"),
         "my_casting_applications":rows("SELECT casting_id,role,note,status,created_at FROM casting_applications WHERE applicant=?"),
         "my_castings":rows("SELECT id,terms,deadline,status,created_at FROM castings WHERE owner=?"),
+        "my_availability":rows("SELECT starts,ends,kind FROM availability_slots WHERE user_id=?"),
         "my_favorites":rows("SELECT person FROM favorites WHERE owner=?"),
     }
 

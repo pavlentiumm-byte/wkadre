@@ -49,7 +49,7 @@ class DesignViews:
     def dashboard(self):
         uid=self.user["id"]
         blocked=com.excluded_people(self.db,uid)
-        links='<div class="pilot-shortcuts"><a href="/shoots">◇ Мои съемки</a><a href="/calendar">▦ Календарь</a><a href="/teams">♧ Команды</a><a href="/favorites">♡ Избранное</a></div>'
+        links='<div class="pilot-shortcuts"><a href="/shoots">◇ Мои съемки</a><a href="/calendar">▦ Календарь</a><a href="/teams">♧ Команды</a><a href="/favorites">♡ Избранное</a><a href="/catalog?sort=recommended">Подобрать команду</a></div>'
         active_cards=[]
         for c in self.db.execute("SELECT c.*,u.name owner_name FROM castings c JOIN users u ON u.id=c.owner WHERE c.status='open' ORDER BY c.updated_at DESC,c.id DESC LIMIT 100"):
             if c["owner"] in blocked or not castings.open_for_applications(c) or not any(n>0 for n in castings.open_slots(self.db,c["id"]).values()):

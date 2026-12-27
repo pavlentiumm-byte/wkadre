@@ -257,11 +257,35 @@ async function run(){
   await recoveryLogin.getByRole('button',{name:'Войти'}).click();
   await b.waitForURL(base);
   await b.goto(new URL('/profile',base).href); assert.equal(await b.locator('form[action="/profile"] [name=name]').inputValue(),'Test Bob');
+  // Availability search uses explicitly offered hours, not other users' private calendars.
+  const offerDay=new Date(Date.now()+14*86400000).toISOString().slice(0,10);
+  await b.goto(new URL('/calendar#availability',base).href);
+  const slot=b.locator('form[action="/availability"]');
+  await slot.locator('[name=day]').fill(offerDay);
+  await slot.locator('[name=clock]').fill('10:00');
+  await slot.locator('[name=duration]').fill('180');
+  await slot.getByRole('button',{name:'Добавить интервал'}).click();
+  assert.match(await b.locator('#availability').innerText(),/В поиске доступности/);
+  await c.goto(new URL('/calendar',base).href);
+  assert.doesNotMatch(await c.locator('#availability').innerText(),/В поиске доступности/);
+  assert.ok(await c.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'320px calendar width');
+  await a.goto(new URL('/catalog',base).href);
+  await a.locator('[name=available_date]').fill(offerDay);
+  await a.locator('[name=available_time]').fill('10:30');
+  await a.locator('[name=available_duration]').fill('60');
+  await a.locator('[name=sort]').selectOption('recommended');
+  await a.getByRole('button',{name:'Найти'}).click();
+  assert.equal(await a.getByRole('link',{name:'Test Bob',exact:true}).count(),1);
+  assert.equal(await a.getByRole('link',{name:'Outsider',exact:true}).count(),0);
+  assert.match(await a.locator('main').innerText(),/Есть свободное время по запросу/);
+  await a.locator('[name=available_time]').fill('16:00');
+  await a.getByRole('button',{name:'Найти'}).click();
+  assert.equal(await a.getByRole('link',{name:'Test Bob',exact:true}).count(),0);
   // Original static demo remains accessible and loads its JS.
   await c.goto(new URL('/demo/',base).href);
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
-  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery and unchanged demo');
+  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability and unchanged demo');
  } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});

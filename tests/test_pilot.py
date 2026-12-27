@@ -70,6 +70,69 @@ class PilotTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
 
+    def test_availability_private_match_and_conflict(self):
+        from datetime import date,timedelta
+        day=(date.today()+timedelta(days=10)).isoformat()
+        def search(clock="",duration="60",**kwargs):
+            return "/catalog?"+urllib.parse.urlencode(dict(available_date=day,available_time=clock,available_duration=duration,**kwargs))
+        self.assertNotIn("Bob test",self.a.request(search())[1])
+        self.assertEqual(self.b.request("/availability",{"day":day,"clock":"10:00","duration":"240","kind":"free"})[0],200)
+        self.assertEqual(self.b.request("/availability",{"day":day,"clock":"11:00","duration":"60","kind":"busy"})[0],200)
+        self.assertEqual(self.b.request("/availability",{"day":day,"clock":"10:00","duration":"240","kind":"free"})[0],409)
+        self.assertIn("Bob test",self.a.request(search("10:00"))[1])
+        self.assertNotIn("Bob test",self.a.request(search("10:30"))[1])
+        self.assertIn("Bob test",self.a.request(search("12:00","120"))[1])
+        self.assertIn("Bob test",self.a.request(search(duration="120"))[1])
+        self.assertNotIn("Bob test",self.a.request(search(duration="121"))[1])
+        self.assertNotIn("Личное занятое время",self.a.request("/people/2")[1])
+        self.assertNotIn("10:00",self.c.request("/calendar")[1])
+        self.assertEqual(self.c.request("/availability/1/remove",{"confirm":"1"})[0],404)
+        self.assertEqual(self.c.request("/availability/1/remove",{"confirm":"1"},csrf=False)[0],403)
+        self.assertEqual(self.b.request("/availability/2/remove",{"confirm":"0"})[0],400)
+        self.assertEqual(self.a.request("/people/2/invite",dict(self.terms,date=day,time="11:00",duration="30",title="Private event"))[0],200)
+        self.assertNotIn("В твоем календаре есть пересечение",self.a.request("/shoots/1")[1])
+        self.assertIn("В твоем календаре есть пересечение",self.b.request("/shoots/1")[1])
+        self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"accept"})[0],409)
+        self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"accept","conflict_confirm":"1"})[0],200)
+        self.assertEqual(self.b.request("/availability/2/remove",{"confirm":"1"})[0],200)
+        peer_results=self.c.request(search("11:00","30"))[1]
+        self.assertNotIn("Private event",peer_results)
+        self.assertNotIn("Bob test",peer_results)
+        self.assertIn("Bob test",self.c.request(search("11:30","30"))[1])
+        self.assertEqual(self.a.request("/shoots/1/transition",{"revision":"2","action":"cancel","note":"cancelled"})[0],200)
+        self.assertIn("Bob test",self.c.request(search("11:00","30"))[1])
+        self.assertEqual(self.b.request("/availability/1/remove",{"confirm":"1"})[0],200)
+        self.assertNotIn("Bob test",self.a.request(search())[1])
+        self.assertEqual(self.a.request("/catalog?available_date=2027-02-31")[0],400)
+        self.assertEqual(self.a.request("/catalog?available_time=10%3A30")[0],400)
+
+    def test_availability_merges_windows_across_midnight(self):
+        from datetime import date,timedelta
+        day=(date.today()+timedelta(days=12)).isoformat()
+        next_day=(date.today()+timedelta(days=13)).isoformat()
+        for d,t,length in [(day,"23:00","60"),(next_day,"00:00","120")]:
+            self.assertEqual(self.b.request("/availability",{"day":d,"clock":t,"duration":length,"kind":"free"})[0],200)
+        query="/catalog?"+urllib.parse.urlencode({"available_date":day,"available_time":"23:30","available_duration":"120"})
+        self.assertIn("Bob test",self.a.request(query)[1])
+        self.assertEqual(self.b.request("/availability",{"day":next_day,"clock":"00:30","duration":"15","kind":"busy"})[0],200)
+        self.assertNotIn("Bob test",self.a.request(query)[1])
+        # Exact boundary at the end of a busy interval is free.
+        boundary="/catalog?"+urllib.parse.urlencode({"available_date":next_day,"available_time":"00:45","available_duration":"75"})
+        self.assertIn("Bob test",self.a.request(boundary)[1])
+
+    def test_explainable_recommendations(self):
+        for client,role,name,city,genre,tfp in [
+            (self.a,"Фотограф","Alice test","Test City","Fashion studio","1"),
+            (self.b,"Модель","Bob test","test city","Fashion portrait","1"),
+            (self.c,"Стилист","Eve test","Other city","Runway","")]:
+            self.assertEqual(client.request("/profile",dict(name=name,role=role,city=city,specialties=genre,bio="",rate="",tfp=tfp))[0],200)
+        response=self.a.request("/catalog?sort=recommended")[1]
+        self.assertLess(response.index("Bob test"),response.index("Eve test"))
+        for reason in ("Один город","Дополняющая профессия","Оба готовы к TFP","Общие жанры"):
+            self.assertIn(reason,response)
+        self.assertEqual(self.a.request("/people/2/block",{"confirm":"1"})[0],200)
+        self.assertNotIn("Bob test",self.a.request("/catalog?sort=recommended")[1])
+
     def test_account_recovery_password_and_sessions(self):
         second=Client(self.base)
         second.request("/")

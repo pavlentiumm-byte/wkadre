@@ -14,8 +14,9 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from server import profiles, castings, communication as com, teams, design, accounts
+from server import profiles, castings, communication as com, teams, design, accounts, availability
 from server.accounts import AccountViews
+from server.availability import AvailabilityViews
 from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
 from server.casting_views import CastingViews
@@ -92,9 +93,10 @@ def init_db(path):
         db.executescript(teams.SCHEMA)
         db.executescript(design.SCHEMA)
         db.executescript(accounts.SCHEMA)
+        db.executescript(availability.SCHEMA)
     path.chmod(0o600)
 
-class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
+class Handler(AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -164,7 +166,7 @@ class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, Team
         route=urlsplit(self.path).path
         if route=="/" and urlsplit(self.path).query and user:
             route="/catalog"
-        active="/catalog" if route.startswith("/people") else "/profile" if route.startswith(("/services","/portfolio","/blocks","/settings")) else "/"+route.split("/")[1]
+        active="/catalog" if route.startswith("/people") else "/profile" if route.startswith(("/services","/portfolio","/blocks","/settings")) else "/calendar" if route.startswith("/availability") else "/"+route.split("/")[1]
         mobile_primary=("/", "/catalog", "/castings", "/dialogs", "/profile", "/login")
         links = "".join(f'<a href="{href}" class="{"pilot-nav-active" if href==active else ""}{" pilot-nav-extra" if href not in mobile_primary else ""}"'+(' aria-current="page"' if href==active else '')+f'>{design.nav_icon(href)}{label}</a>' for href,icon,label in nav)
         quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a></nav>' if user else ""
@@ -290,6 +292,8 @@ class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, Team
             max_turnaround=profiles.optional_int(query.get("max_turnaround",""),"Срок обработки",1,180) if role in ("Фотограф","Видеограф") else None
             favorite_ids = {row[0] for row in self.db.execute("SELECT person FROM favorites WHERE owner=?", (self.user["id"],))}
             cards = []
+            window=availability.search_window(query)
+            recommended=query.get("sort","")=="recommended"
             excluded=com.excluded_people(self.db,self.user["id"])
             for p in rows:
                 if p["id"] in excluded:
@@ -300,6 +304,12 @@ class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, Team
                     continue
                 if role and p["role"] != role or city and city not in p["city"].casefold() or tfp and not p["tfp"]:
                     continue
+                if window and not availability.is_available(self.db,p["id"],window):
+                    continue
+                score,reasons=availability.recommend(self.user,p)
+                if window:
+                    reasons.append("Есть свободное время по запросу")
+                match_reason=('<p class="pilot-match-reasons">'+esc(" · ".join(reasons))+'</p>') if reasons and (recommended or window) else ""
                 details=profiles.get_details(self.db,p["id"],p["role"])
                 if max_rate is not None and (p["rate"] is None or p["rate"]>max_rate):
                     continue
@@ -311,17 +321,19 @@ class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, Team
                 cover=self.db.execute("SELECT i.id FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id WHERE p.user_id=? ORDER BY i.id LIMIT 1",(p["id"],)).fetchone()
                 portrait=f'<img class="pilot-cover" src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио">' if cover else f'<div class="pilot-avatar" aria-hidden="true"><span>{esc(p["name"][:1].upper())}</span><small>Без фото</small></div>'
                 extra=f' · {esc(details["height"])} см' if details.get("height") else ''
-                cards.append(f'<article class="card pilot-person">{portrait}<div class="card-info"><a class="person-name" href="/people/{p["id"]}">{esc(p["name"])}</a><p class="location">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}{extra}</p><p>{esc(p["specialties"] or "Специализация не указана")}</p><p>{esc(rate)}'+(' · TFP' if p["tfp"] else '')+f'</p><a class="primary" href="/people/{p["id"]}">Открыть профиль</a></div></article>')
+                cards.append((score,p["id"],f'<article class="card pilot-person">{portrait}<div class="card-info"><a class="person-name" href="/people/{p["id"]}">{esc(p["name"])}</a><p class="location">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}{extra}</p><p>{esc(p["specialties"] or "Специализация не указана")}</p><p>{esc(rate)}'+(' · TFP' if p["tfp"] else '')+f'</p>{match_reason}<a class="primary" href="/people/{p["id"]}">Открыть профиль</a></div></article>'))
+            if recommended:
+                cards.sort(key=lambda c:(-c[0],-c[1]))
             role_filter=field("min_height","Рост от, см",query.get("min_height",""),limit=3) if role=="Модель" else field("max_turnaround","Срок обработки до, дней",query.get("max_turnaround",""),limit=3) if role in ("Фотограф","Видеограф") else ""
-            search = f'<form class="pilot-filters" action="{"/favorites" if path=="/favorites" else "/catalog"}" method="get">'+field("q","Поиск",query.get("q",""),limit=100)+select("role","Профессия",[("","Все")]+[(r,r) for r in ROLES],role)+field("city","Город",query.get("city",""),limit=100)+field("max_rate","Цена до, ₽/час",query.get("max_rate",""),limit=9)+role_filter+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if tfp else ""}> TFP</label><button class="primary">Найти</button></form>'
-            self.page("Избранное" if path=="/favorites" else "Найди свою команду", '<p class="pilot-catalog-intro">Реальные тестовые профили участников. Выбери профессию и город, затем сравни условия сотрудничества.</p>'+search+f'<p class="results">Найдено: {len(cards)}</p><div class="grid">'+("".join(cards) or '<p class="empty">Пока нет подходящих профилей.</p>')+'</div>')
+            search = f'<form class="pilot-filters" action="{"/favorites" if path=="/favorites" else "/catalog"}" method="get">'+field("q","Поиск",query.get("q",""),limit=100)+select("role","Профессия",[("","Все")]+[(r,r) for r in ROLES],role)+field("city","Город",query.get("city",""),limit=100)+field("max_rate","Цена до, ₽/час",query.get("max_rate",""),limit=9)+role_filter+availability.search_fields(query)+select("sort","Порядок",[("","Новые профили"),("recommended","Рекомендации по профилю")],query.get("sort",""))+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if tfp else ""}> TFP</label><button class="primary">Найти</button></form>'
+            self.page("Избранное" if path=="/favorites" else "Найди свою команду", '<p class="pilot-catalog-intro">Реальные тестовые профили участников. Выбери профессию, город и условия. Поиск по дате показывает лишь явно предложенные часы; совпадение не является бронированием. Рекомендации основаны на городе, профессии, TFP и общих жанрах, а не популярности.</p>'+search+f'<p class="results">Найдено: {len(cards)}</p><div class="grid">'+("".join(c[2] for c in cards) or '<p class="empty">Пока нет подходящих профилей.</p>')+'</div>')
             return
         if path == "/profile":
             u=self.user
             profile = field("name","Псевдоним",u["name"],required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES],u["role"])+field("city","Город",u["city"],limit=100)+field("specialties","Жанры и специализация",u["specialties"],limit=200)+field("bio","О себе",u["bio"],"textarea",limit=2000)+field("rate","Стоимость в ₽/час",u["rate"] if u["rate"] is not None else "",limit=9)+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if u["tfp"] else ""}> Готовность к TFP</label>'
             details=profiles.get_details(self.db,u["id"],u["role"])
             detail_form=''.join(field("detail_"+k,label,details.get(k,""),limit=limit) for k,(label,limit,bounds) in profiles.fields_for(u["role"]).items())
-            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a> <a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>')
+            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a> <a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a> <a class="pilot-secondary" href="/calendar#availability">Моя доступность</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>')
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})", path):
             p = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id=?", (int(match[1]),)).fetchone()
@@ -352,8 +364,10 @@ class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, Team
             cards=[]
             for row in rows:
                 t=json.loads(row["terms"])
-                cards.append(f'<article class="pilot-panel"><span class="tag">{esc(STATES[row["status"]])}</span><h2><a href="/shoots/{row["id"]}">{esc(t["title"])}</a></h2><p>{esc(t["date"])} · {esc(t["time"])} · {esc(t["city"])}</p><p>{esc(row["organizer_name"])} ↔ {esc(row["recipient_name"])}</p><a class="pilot-secondary" href="/shoots/{row["id"]}">Открыть карточку</a></article>')
-            self.page("Календарь съемок" if path=="/calendar" else "Мои съемки",'<p class="pilot-muted">Карточки хранятся на сервере. Обнови страницу, чтобы увидеть изменения другого участника.</p><div class="pilot-list">'+("".join(cards) or '<p class="empty">Пока нет съемок.</p>')+'</div>')
+                warning='<p class="pilot-conflict">Есть пересечение в твоем календаре</p>' if row["status"] in ("pending","confirmed") and availability.conflict(self.db,self.user["id"],t,row["id"]) else ""
+                cards.append(f'<article class="pilot-panel"><span class="tag">{esc(STATES[row["status"]])}</span><h2><a href="/shoots/{row["id"]}">{esc(t["title"])}</a></h2><p>{esc(t["date"])} · {esc(t["time"])} · {esc(t["city"])}</p><p>{esc(row["organizer_name"])} ↔ {esc(row["recipient_name"])}</p>{warning}<a class="pilot-secondary" href="/shoots/{row["id"]}">Открыть карточку</a></article>')
+            availability_panel=self.availability_panel() if path=="/calendar" else ""
+            self.page("Календарь съемок" if path=="/calendar" else "Мои съемки",('<p><a class="primary" href="#availability">Указать свободные часы</a></p>' if path=="/calendar" else "")+'<p class="pilot-muted">Карточки хранятся на сервере. Обнови страницу, чтобы увидеть изменения другого участника.</p><div class="pilot-list">'+("".join(cards) or '<p class="empty">Пока нет съемок.</p>')+'</div>'+availability_panel)
             return
         if match:=re.fullmatch(r"/shoots/([0-9]{1,18})(/edit)?",path):
             s=self.shoot(int(match[1]))
@@ -388,6 +402,9 @@ class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, Team
         actions=""
         organizer=s["organizer"]==self.user["id"]
         restricted=com.blocked(self.db,s["organizer"],s["recipient"])
+        conflicted=s["status"] in ("pending","confirmed") and availability.conflict(self.db,self.user["id"],t,s["id"])
+        if conflicted:
+            actions+='<p class="pilot-conflict" role="status">В твоем календаре есть пересечение по времени. Это может быть общая съемка команды. Сверь расписание перед согласованием.</p>'
         opts=[]
         if s["status"]=="pending" and not organizer:
             opts=[("decline","Отклонить",True)] if restricted else [("accept","Принять",False),("decline","Отклонить",True)]
@@ -399,6 +416,8 @@ class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, Team
             opts.append(("complete","Завершить съемку",False))
         for action,label,reason in opts:
             inner=f'<input type="hidden" name="revision" value="{s["revision"]}"><input type="hidden" name="action" value="{action}">'
+            if action=="accept" and conflicted:
+                inner+='<label><input type="checkbox" name="conflict_confirm" value="1" required> Я проверил пересечение и могу принять съемку</label>'
             if reason:
                 inner+=field("note","Причина",required=True,limit=1000)
             actions+=self.form(f'/shoots/{s["id"]}/transition',inner,label)
@@ -451,7 +470,7 @@ class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, Team
             return
         require_user(self.user)
         uid=self.user["id"]
-        if self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
+        if self.availability_post(path,f) or self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
             return
         if path=="/logout":
             self.rotate_session(None)
@@ -533,6 +552,8 @@ class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, Team
                 rule=allowed.get(action)
                 if not rule or rule[0]!=is_organizer or s["status"] not in rule[1] or (restricted and action not in ("decline","cancel")):
                     raise Problem(403,"Это действие недоступно для твоей роли или текущего статуса.")
+                if action=="accept" and availability.conflict(self.db,uid,old_terms,sid) and f.get("conflict_confirm")!="1":
+                    raise Problem(409,"В твоем календаре есть пересечение. Открой карточку, проверь расписание и подтверди решение.")
                 note=f.get("note","").strip()
                 if len(note)>1000 or (action in ("decline","cancel") and not note):
                     raise Problem(400,"Укажи причину до 1000 символов.")
