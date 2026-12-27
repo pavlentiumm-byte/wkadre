@@ -309,11 +309,51 @@ async function run(){
   assert.match(await c.locator('main').innerText(),/4.0 \/ 5/);
   assert.doesNotMatch(await c.locator('main').innerText(),/Private review location|Private review test shoot/);
   assert.equal((await c.goto(reviewShoot)).status(),404);
+  // User-created synthetic location, private shortlist, and shared proposal through normal approval.
+  await c.goto(new URL('/locations/new',base).href);
+  await c.locator('[name=title]').fill('Synthetic daylight studio');
+  await c.locator('[name=city]').fill('Test city');
+  await c.locator('[name=area]').fill('Fictional district');
+  await c.locator('[name=light]').selectOption('daylight');
+  await c.locator('[name=equipment]').fill('Synthetic reflector');
+  await c.locator('[name=description]').fill('Synthetic location for browser test');
+  await c.locator('[name=hourly_rate]').fill('1200');
+  await c.locator('[name=publish]').check();
+  await c.getByRole('button',{name:'Опубликовать локацию'}).click();
+  await c.waitForURL('**/locations/1');
+  const studio=c.url();
+  await a.goto(new URL('/locations',base).href);
+  await a.locator('[name=light]').selectOption('daylight');
+  await a.locator('[name=max_rate]').fill('1200');
+  await a.getByRole('button',{name:'Найти локации'}).click();
+  await a.getByRole('link',{name:'Synthetic daylight studio',exact:true}).click();
+  await a.getByRole('button',{name:'В избранное',exact:true}).click();
+  const shortlist=a.locator('form[action="/locations/1/shortlist"]');
+  await shortlist.locator('[name=shoot]').selectOption('2');
+  await shortlist.getByRole('button',{name:'Сохранить вариант'}).click();
+  assert.match(await a.locator('#location-options').innerText(),/Synthetic daylight studio/);
+  const sharedShoot=a.url().split('#')[0];
+  await b.goto(sharedShoot);
+  assert.doesNotMatch(await b.locator('#location-options').innerText(),/Synthetic daylight studio/);
+  await a.getByRole('link',{name:'Предложить это место в условиях'}).click();
+  assert.match(await a.locator('[name=location]').inputValue(),/Synthetic daylight studio/);
+  await a.getByRole('button',{name:'Сохранить условия'}).click();
+  await b.reload();
+  assert.match(await b.locator('main').innerText(),/Synthetic daylight studio/);
+  assert.match(await b.locator('main').innerText(),/На согласовании/);
+  await b.getByRole('button',{name:'Принять',exact:true}).click();
+  assert.match(await b.locator('main').innerText(),/Подтверждена/);
+  for(const p of [a,b,c]) {
+    await p.goto(new URL('/locations',base).href);
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'location catalog width');
+    await p.goto(studio);
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'location detail width');
+  }
   // Original static demo remains accessible and loads its JS.
   await c.goto(new URL('/demo/',base).href);
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
-  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, unchanged demo');
+  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, location shortlist and reapproval, unchanged demo');
  } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});

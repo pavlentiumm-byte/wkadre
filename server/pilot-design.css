@@ -126,3 +126,8 @@ main :is(h1,h2,h3){overflow-wrap:anywhere}
 
 #availability { scroll-margin-top: 20px; margin-top: 24px; }
 .pilot-review-summary { color: var(--muted); font-size: .85rem; }
+.pilot-location-symbol { min-height: 145px; background: var(--soft); border-radius: 18px 18px 0 0; color: var(--accent); display: grid; place-content: center; text-align: center; gap: 5px; }
+.pilot-location-symbol span { font-size: 44px; line-height: 1; }
+.pilot-location-symbol small { font-size: 12px; color: var(--muted); }
+.pilot-location h2 { font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+#location-options { scroll-margin-block: 20px; }

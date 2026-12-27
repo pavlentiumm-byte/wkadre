@@ -14,10 +14,11 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from server import profiles, castings, communication as com, teams, design, accounts, availability, reviews
+from server import profiles, castings, communication as com, teams, design, accounts, availability, reviews, locations
 from server.accounts import AccountViews
 from server.availability import AvailabilityViews
 from server.reviews import ReviewViews
+from server.locations import LocationViews
 from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
 from server.casting_views import CastingViews
@@ -96,9 +97,10 @@ def init_db(path):
         db.executescript(accounts.SCHEMA)
         db.executescript(availability.SCHEMA)
         db.executescript(reviews.SCHEMA)
+        db.executescript(locations.SCHEMA)
     path.chmod(0o600)
 
-class Handler(ReviewViews, AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
+class Handler(LocationViews, ReviewViews, AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -163,7 +165,7 @@ class Handler(ReviewViews, AvailabilityViews, AccountViews, ProfileViews, Castin
 
     def page(self, title, body, status=200):
         user = self.user
-        nav = [("/", "◉", "Главная"), ("/catalog", "⌕", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉︎", "Сообщения"), ("/teams", "♧", "Команды"),
+        nav = [("/", "◉", "Главная"), ("/catalog", "⌕", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉︎", "Сообщения"), ("/teams", "♧", "Команды"), ("/locations", "◇", "Локации"),
                ("/favorites", "♡", "Избранное"), ("/profile", "○", "Профиль")] if user else [("/", "◉", "Главная"), ("/login", "○", "Вход")]
         route=urlsplit(self.path).path
         if route=="/" and urlsplit(self.path).query and user:
@@ -171,7 +173,7 @@ class Handler(ReviewViews, AvailabilityViews, AccountViews, ProfileViews, Castin
         active="/catalog" if route.startswith("/people") else "/profile" if route.startswith(("/services","/portfolio","/blocks","/settings")) else "/calendar" if route.startswith("/availability") else "/"+route.split("/")[1]
         mobile_primary=("/", "/catalog", "/castings", "/dialogs", "/profile", "/login")
         links = "".join(f'<a href="{href}" class="{"pilot-nav-active" if href==active else ""}{" pilot-nav-extra" if href not in mobile_primary else ""}"'+(' aria-current="page"' if href==active else '')+f'>{design.nav_icon(href)}{label}</a>' for href,icon,label in nav)
-        quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a></nav>' if user else ""
+        quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a><a href="/locations">Локации</a></nav>' if user else ""
         prefs=design.appearance(self.db,user)
         intro="" if title in ("Главная","Творчество начинается здесь") else f'<section class="intro"><span class="eyebrow">ВКАДРЕ / РАБОЧИЙ ПИЛОТ</span><h1>{esc(title)}</h1></section>'
         header = self.form("/logout", "", "Выйти") if user else '<a href="/login">Войти</a>'
@@ -280,7 +282,7 @@ class Handler(ReviewViews, AvailabilityViews, AccountViews, ProfileViews, Castin
             self.page("Творчество начинается здесь", design.landing_hero(False)+'<div class="pilot-auth" id="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'<a href="/recover">Забыл пароль?</a></section>'+registration+'</div>')
             return
         require_user(self.user)
-        if self.review_get(path) or self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
+        if self.location_get(path,query) or self.review_get(path) or self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
             return
         if path=="/" and not query:
             self.dashboard()
@@ -329,14 +331,14 @@ class Handler(ReviewViews, AvailabilityViews, AccountViews, ProfileViews, Castin
                 cards.sort(key=lambda c:(-c[0],-c[1]))
             role_filter=field("min_height","Рост от, см",query.get("min_height",""),limit=3) if role=="Модель" else field("max_turnaround","Срок обработки до, дней",query.get("max_turnaround",""),limit=3) if role in ("Фотограф","Видеограф") else ""
             search = f'<form class="pilot-filters" action="{"/favorites" if path=="/favorites" else "/catalog"}" method="get">'+field("q","Поиск",query.get("q",""),limit=100)+select("role","Профессия",[("","Все")]+[(r,r) for r in ROLES],role)+field("city","Город",query.get("city",""),limit=100)+field("max_rate","Цена до, ₽/час",query.get("max_rate",""),limit=9)+role_filter+availability.search_fields(query)+select("sort","Порядок",[("","Новые профили"),("recommended","Рекомендации по профилю")],query.get("sort",""))+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if tfp else ""}> TFP</label><button class="primary">Найти</button></form>'
-            self.page("Избранное" if path=="/favorites" else "Найди свою команду", '<p class="pilot-catalog-intro">Реальные тестовые профили участников. Выбери профессию, город и условия. Поиск по дате показывает лишь явно предложенные часы; совпадение не является бронированием. Рекомендации основаны на городе, профессии, TFP и общих жанрах, а не популярности.</p>'+search+f'<p class="results">Найдено: {len(cards)}</p><div class="grid">'+("".join(c[2] for c in cards) or '<p class="empty">Пока нет подходящих профилей.</p>')+'</div>')
+            self.page("Избранное" if path=="/favorites" else "Найди свою команду", ('<p><a class="pilot-secondary" href="/locations/favorites">Избранные локации</a></p>' if path=="/favorites" else '<p><a class="pilot-secondary" href="/locations">Студии и локации</a></p>')+ '<p class="pilot-catalog-intro">Реальные тестовые профили участников. Выбери профессию, город и условия. Поиск по дате показывает лишь явно предложенные часы; совпадение не является бронированием. Рекомендации основаны на городе, профессии, TFP и общих жанрах, а не популярности.</p>'+search+f'<p class="results">Найдено: {len(cards)}</p><div class="grid">'+("".join(c[2] for c in cards) or '<p class="empty">Пока нет подходящих профилей.</p>')+'</div>')
             return
         if path == "/profile":
             u=self.user
             profile = field("name","Псевдоним",u["name"],required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES],u["role"])+field("city","Город",u["city"],limit=100)+field("specialties","Жанры и специализация",u["specialties"],limit=200)+field("bio","О себе",u["bio"],"textarea",limit=2000)+field("rate","Стоимость в ₽/час",u["rate"] if u["rate"] is not None else "",limit=9)+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if u["tfp"] else ""}> Готовность к TFP</label>'
             details=profiles.get_details(self.db,u["id"],u["role"])
             detail_form=''.join(field("detail_"+k,label,details.get(k,""),limit=limit) for k,(label,limit,bounds) in profiles.fields_for(u["role"]).items())
-            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a> <a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a> <a class="pilot-secondary" href="/calendar#availability">Моя доступность</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>'+self.received_reviews(u["id"]))
+            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a> <a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a> <a class="pilot-secondary" href="/calendar#availability">Моя доступность</a> <a class="pilot-secondary" href="/locations/mine">Мои локации</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>'+self.received_reviews(u["id"]))
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})", path):
             p = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id=?", (int(match[1]),)).fetchone()
@@ -377,7 +379,7 @@ class Handler(ReviewViews, AvailabilityViews, AccountViews, ProfileViews, Castin
             if match[2]:
                 if s["organizer"] != self.user["id"] or s["status"] not in ("pending","confirmed") or com.blocked(self.db,s["organizer"],s["recipient"]):
                     raise Problem(403,"Нельзя изменять условия этой съемки.")
-                self.page("Изменить условия",'<div class="pilot-panel">'+self.form(f'/shoots/{s["id"]}/edit',f'<input type="hidden" name="revision" value="{s["revision"]}">'+self.terms_form(json.loads(s["terms"])),"Сохранить условия")+'</div>')
+                self.page("Изменить условия",'<div class="pilot-panel">'+self.form(f'/shoots/{s["id"]}/edit',f'<input type="hidden" name="revision" value="{s["revision"]}">'+self.terms_form(self.proposed_location(s,query)),"Сохранить условия")+'</div>')
             else:
                 self.shoot_page(s)
             return
@@ -430,7 +432,7 @@ class Handler(ReviewViews, AvailabilityViews, AccountViews, ProfileViews, Castin
         messages=self.db.execute("SELECT m.*,u.name FROM messages m JOIN users u ON u.id=m.sender WHERE shoot_id=? ORDER BY m.id DESC LIMIT 100",(s["id"],)).fetchall()
         bubbles=''.join(f'<div class="pilot-message"><strong>{esc(m["name"])}</strong><p>{esc(m["body"])}</p></div>' for m in reversed(messages))
         chat=self.form(f'/shoots/{s["id"]}/message',field("body","Сообщение",kind="textarea",required=True,limit=2000),"Отправить сообщение") if not restricted else "<p>Новые сообщения недоступны из-за блокировки. История сохранена.</p>"
-        review_panel=self.shoot_reviews(s)
+        review_panel=self.shoot_reviews(s)+self.location_options(s)
         self.page(t["title"],f'<div class="pilot-panel"><span class="tag">{esc(reviews.completion_label(self.db,s))}</span><p>{esc(s["organizer_name"])} ↔ {esc(s["recipient_name"])}</p><dl class="pilot-terms">{desc}</dl><div class="pilot-actions">{actions}</div></div>{review_panel}<div class="pilot-panel"><h2>Обсуждение</h2>{bubbles or "<p>Сообщений пока нет.</p>"}{chat}</div><div class="pilot-panel"><h2>История согласования</h2><ol class="pilot-history">{events}</ol></div>')
 
     def post(self,path,f):
@@ -474,7 +476,7 @@ class Handler(ReviewViews, AvailabilityViews, AccountViews, ProfileViews, Castin
             return
         require_user(self.user)
         uid=self.user["id"]
-        if self.review_post(path,f) or self.availability_post(path,f) or self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
+        if self.location_post(path,f) or self.review_post(path,f) or self.availability_post(path,f) or self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
             return
         if path=="/logout":
             self.rotate_session(None)

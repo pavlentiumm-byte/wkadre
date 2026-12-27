@@ -36,6 +36,7 @@ def nav_icon(route):
       "/dialogs": '<path d="M21 11a9 9 0 0 1-9 9 10 10 0 0 1-4-1l-5 2 1-5a9 9 0 1 1 17-5z"/><path d="M8 11h8"/>',
       "/teams": '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2 21v-2a7 7 0 0 1 14 0v2m1-7a5 5 0 0 1 5 5v2"/>',
       "/favorites": '<path d="M12 20 4.5 12.5a5 5 0 0 1 7.5-6 5 5 0 0 1 7.5 6z"/>',
+      "/locations": '<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.5"/>',
       "/profile": '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
       "/login": '<path d="M10 4h10v16H10m-7-8h12m-5-5 5 5-5 5"/>',
     }
@@ -49,7 +50,7 @@ class DesignViews:
     def dashboard(self):
         uid=self.user["id"]
         blocked=com.excluded_people(self.db,uid)
-        links='<div class="pilot-shortcuts"><a href="/shoots">◇ Мои съемки</a><a href="/calendar">▦ Календарь</a><a href="/teams">♧ Команды</a><a href="/favorites">♡ Избранное</a><a href="/catalog?sort=recommended">Подобрать команду</a></div>'
+        links='<div class="pilot-shortcuts"><a href="/shoots">◇ Мои съемки</a><a href="/calendar">▦ Календарь</a><a href="/teams">♧ Команды</a><a href="/favorites">♡ Избранное</a><a href="/catalog?sort=recommended">Подобрать команду</a><a href="/locations">Студии и локации</a></div>'
         active_cards=[]
         for c in self.db.execute("SELECT c.*,u.name owner_name FROM castings c JOIN users u ON u.id=c.owner WHERE c.status='open' ORDER BY c.updated_at DESC,c.id DESC LIMIT 100"):
             if c["owner"] in blocked or not castings.open_for_applications(c) or not any(n>0 for n in castings.open_slots(self.db,c["id"]).values()):
