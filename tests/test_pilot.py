@@ -70,6 +70,100 @@ class PilotTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
 
+    def test_account_recovery_password_and_sessions(self):
+        second=Client(self.base)
+        second.request("/")
+        self.assertEqual(second.request("/login",{"username":"alice","password":"test-password-123"})[0],200)
+        self.assertIn("Активные сеансы: 2",self.a.request("/settings/security")[1])
+        self.assertEqual(self.a.request("/settings/recovery",{"current_password":"wrong"})[0],401)
+        self.assertEqual(self.a.request("/settings/recovery",{"current_password":"test-password-123"},csrf=False)[0],403)
+        status,page=self.a.request("/settings/recovery",{"current_password":"test-password-123"})
+        self.assertEqual(status,200)
+        code=re.search(r'class="recovery-code">([^<]+)',page)[1]
+        with connect(self.db) as db:
+            self.assertNotIn(code,db.execute("SELECT secret_hash FROM recovery_codes").fetchone()[0])
+        self.assertNotIn(code,self.a.request("/settings/security")[1])
+        self.assertEqual(self.a.request("/settings/sessions",{"current_password":"test-password-123"})[0],200)
+        self.assertEqual(second.request("/profile")[0],401)
+        self.assertEqual(self.b.request("/profile")[0],200)
+        recovery=Client(self.base)
+        recovery.request("/recover")
+        form={"username":"alice","code":code,"new_password":"recovered-password-123","repeat_password":"recovered-password-123"}
+        self.assertEqual(recovery.request("/recover",dict(form,username="bob"))[0],401)
+        self.assertEqual(recovery.request("/recover",form)[0],200)
+        self.assertEqual(self.a.request("/profile")[0],401)
+        recovery.request("/recover")
+        self.assertEqual(recovery.request("/recover",form)[0],401)
+        self.assertEqual(recovery.request("/login",{"username":"alice","password":"test-password-123"})[0],401)
+        self.assertEqual(recovery.request("/login",{"username":"alice","password":form["new_password"]})[0],200)
+        self.assertEqual(recovery.request("/settings/password",{"current_password":form["new_password"],"new_password":"another-password-123","repeat_password":"wrong"})[0],400)
+        self.assertEqual(recovery.request("/settings/password",{"current_password":form["new_password"],"new_password":"another-password-123","repeat_password":"another-password-123"})[0],200)
+        self.assertEqual(recovery.request("/profile")[0],200)
+        self.assertEqual(self.b.request("/profile")[0],200)
+
+    def test_export_and_registration_gate(self):
+        import json
+        self.invite()
+        self.a.request("/shoots/1/message",{"body":"my message"})
+        self.b.request("/shoots/1/message",{"body":"other participant private message"})
+        self.assertEqual(self.a.request("/settings/export",{"current_password":"invalid"})[0],401)
+        status,body=self.a.request("/settings/export",{"current_password":"test-password-123"})
+        self.assertEqual(status,200)
+        data=json.loads(body)
+        self.assertEqual(data["profile"]["username"],"alice")
+        self.assertEqual(data["my_shoot_messages"][0]["body"],"my message")
+        self.assertNotIn("other participant private message",body)
+        self.assertNotIn("Bob test",body)
+        self.assertNotIn('"password"',body)
+        self.server.registration_open=False
+        anonymous=Client(self.base)
+        self.assertIn("Регистрация закрыта",anonymous.request("/")[1])
+        self.assertEqual(anonymous.register("new","New test","Модель")[0],403)
+        self.assertEqual(anonymous.request("/login",{"username":"alice","password":"test-password-123"})[0],200)
+        with self.assertRaises(ValueError):
+            make_server(bind="0.0.0.0",port=0,db_path=self.db)
+        req=urllib.request.Request(self.base+"/",headers={"Host":"example.invalid"})
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(req,timeout=5)
+        self.assertEqual(err.exception.code,403)
+        err.exception.close()
+
+    def test_backup_restore_no_overwrite(self):
+        import sqlite3
+        from server.backup import copy_database
+        self.invite()
+        self.a.request("/settings/recovery",{"current_password":"test-password-123"})
+        backup=self.db.parent/"backup.sqlite3"
+        restored=self.db.parent/"restored.sqlite3"
+        # Keep a WAL writer open: online snapshot must include committed data.
+        with connect(self.db) as writer:
+            writer.execute("UPDATE users SET city='committed snapshot' WHERE id=1")
+            writer.commit()
+            writer.execute("UPDATE users SET city='uncommitted value' WHERE id=1")
+            copy_database(self.db,backup)
+            writer.rollback()
+        with connect(backup) as db:
+            self.assertEqual(db.execute("SELECT city FROM users WHERE id=1").fetchone()[0],"committed snapshot")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM shoots").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM recovery_codes").fetchone()[0],0)
+        with connect(self.db) as db:
+            self.assertGreater(db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM recovery_codes").fetchone()[0],1)
+        original=backup.read_bytes()
+        with self.assertRaises(FileExistsError):
+            copy_database(self.db,backup)
+        self.assertEqual(backup.read_bytes(),original)
+        copy_database(backup,restored)
+        self.assertEqual(restored.stat().st_mode & 0o777,0o600)
+        bogus=self.db.parent/"bogus.sqlite3"
+        with sqlite3.connect(bogus) as db:
+            db.execute("CREATE TABLE unrelated(a)")
+        rejected=self.db.parent/"rejected.sqlite3"
+        with self.assertRaises(ValueError):
+            copy_database(bogus,rejected)
+        self.assertFalse(rejected.exists())
+
     def test_shared_flow(self):
         self.assertEqual(self.b.request("/profile",{"name":"Bob test","role":"Модель","city":"Test only","specialties":"Fashion","bio":"Synthetic","rate":"3000","tfp":"1"})[0],200)
         status, page=self.a.request("/?role="+urllib.parse.quote("Модель")+"&city=Test&tfp=1")

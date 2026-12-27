@@ -233,11 +233,35 @@ async function run(){
   assert.equal(await a.evaluate(()=>document.activeElement?.id),'main-content');
   const coverImages=await a.locator('.pilot-hero-images img').evaluateAll(images=>images.every(im=>im.complete&&im.naturalWidth>0));
   assert.ok(coverImages,'original hero illustrations load');
+  // Security forms work on a small mobile display, recovery code is single-use.
+  await b.goto(new URL('/settings/security',base).href);
+  assert.ok(await b.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  const recovery=b.locator('form[action="/settings/recovery"]');
+  await recovery.locator('[name=current_password]').fill('synthetic!pass789');
+  await recovery.getByRole('button',{name:'Создать новый код'}).click();
+  const code=await b.locator('.recovery-code').innerText();
+  assert.match(code,/^[A-Za-z0-9_-]{43}$/);
+  assert.ok(await b.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await b.getByRole('button',{name:'Выйти',exact:true}).click();
+  await b.getByRole('link',{name:'Забыл пароль?'}).click();
+  await b.locator('[name=username]').fill('testbob');
+  await b.locator('[name=code]').fill(code);
+  await b.locator('[name=new_password]').fill('new-synthetic!pass789');
+  await b.locator('[name=repeat_password]').fill('new-synthetic!pass789');
+  await b.getByRole('button',{name:'Восстановить пароль'}).click();
+  assert.match(await b.locator('main').innerText(),/Код использован/);
+  await b.goto(new URL('/login',base).href);
+  const recoveryLogin=b.locator('form[action="/login"]');
+  await recoveryLogin.locator('[name=username]').fill('testbob');
+  await recoveryLogin.locator('[name=password]').fill('new-synthetic!pass789');
+  await recoveryLogin.getByRole('button',{name:'Войти'}).click();
+  await b.waitForURL(base);
+  await b.goto(new URL('/profile',base).href); assert.equal(await b.locator('form[action="/profile"] [name=name]').inputValue(),'Test Bob');
   // Original static demo remains accessible and loads its JS.
   await c.goto(new URL('/demo/',base).href);
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
-  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations and unchanged demo');
+  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery and unchanged demo');
  } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});

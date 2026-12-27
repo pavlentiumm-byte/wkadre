@@ -14,7 +14,8 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from server import profiles, castings, communication as com, teams, design
+from server import profiles, castings, communication as com, teams, design, accounts
+from server.accounts import AccountViews
 from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
 from server.casting_views import CastingViews
@@ -90,9 +91,10 @@ def init_db(path):
         db.executescript(com.SCHEMA)
         db.executescript(teams.SCHEMA)
         db.executescript(design.SCHEMA)
+        db.executescript(accounts.SCHEMA)
     path.chmod(0o600)
 
-class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
+class Handler(AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -202,14 +204,26 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignV
         self.send_content(200, target.read_bytes(), mime)
         return True
 
+    def valid_host(self):
+        # Prevent requests addressed to unrelated hosts (including DNS rebinding).
+        port=self.server.server_port
+        return self.headers.get("Host", "").lower() in (f"127.0.0.1:{port}",f"localhost:{port}") + (("127.0.0.1","localhost") if port==80 else ())
+
     def do_GET(self):
         self.new_cookie = None
+        if not self.valid_host():
+            self.send_content(403,"Неверный адрес локального пилота.","text/plain; charset=utf-8")
+            return
         path = urlsplit(self.path).path
         if self.safe_static(path):
             return
         self.handle_request(False)
 
     def do_POST(self):
+        self.new_cookie=None
+        if not self.valid_host():
+            self.send_content(403,"Неверный адрес локального пилота.","text/plain; charset=utf-8")
+            return
         self.handle_request(True)
 
     def handle_request(self, post):
@@ -252,11 +266,14 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignV
             self.db.close()
 
     def get(self, path, query):
+        if self.account_get(path):
+            return
         if path == "/login" or (path == "/" and self.user is None):
             if self.user:
                 self.redirect("/")
                 return
-            self.page("Творчество начинается здесь", design.landing_hero(False)+'<div class="pilot-auth" id="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'</section><section class="pilot-panel"><h2>Новый тестовый аккаунт</h2><p>Логин латиницей, пароль от 10 символов. Настоящие данные не нужны.</p>'+self.form("/register",field("username","Логин",required=True,limit=32)+field("name","Псевдоним",required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES])+field("password","Пароль",kind="password",required=True,limit=128),"Создать аккаунт")+'</section></div>')
+            registration = '<section class="pilot-panel"><h2>Новый тестовый аккаунт</h2><p>Логин латиницей, пароль от 10 символов. Настоящие данные не нужны.</p>'+self.form("/register",field("username","Логин",required=True,limit=32)+field("name","Псевдоним",required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES])+field("password","Пароль",kind="password",required=True,limit=128),"Создать аккаунт")+'</section>' if self.server.registration_open else '<section class="pilot-panel"><h2>Регистрация закрыта</h2><p>Тестовый набор приостановлен. Уже созданные аккаунты могут войти.</p></section>'
+            self.page("Творчество начинается здесь", design.landing_hero(False)+'<div class="pilot-auth" id="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'<a href="/recover">Забыл пароль?</a></section>'+registration+'</div>')
             return
         require_user(self.user)
         if self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
@@ -304,7 +321,7 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignV
             profile = field("name","Псевдоним",u["name"],required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES],u["role"])+field("city","Город",u["city"],limit=100)+field("specialties","Жанры и специализация",u["specialties"],limit=200)+field("bio","О себе",u["bio"],"textarea",limit=2000)+field("rate","Стоимость в ₽/час",u["rate"] if u["rate"] is not None else "",limit=9)+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if u["tfp"] else ""}> Готовность к TFP</label>'
             details=profiles.get_details(self.db,u["id"],u["role"])
             detail_form=''.join(field("detail_"+k,label,details.get(k,""),limit=limit) for k,(label,limit,bounds) in profiles.fields_for(u["role"]).items())
-            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>')
+            self.page("Мой профиль",'<div class="pilot-panel">'+self.form("/profile",profile)+'</div><div class="pilot-panel"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a> <a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>')
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})", path):
             p = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id=?", (int(match[1]),)).fetchone()
@@ -394,6 +411,10 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignV
         self.page(t["title"],f'<div class="pilot-panel"><span class="tag">{esc(STATES[s["status"]])}</span><p>{esc(s["organizer_name"])} ↔ {esc(s["recipient_name"])}</p><dl class="pilot-terms">{desc}</dl><div class="pilot-actions">{actions}</div></div><div class="pilot-panel"><h2>Обсуждение</h2>{bubbles or "<p>Сообщений пока нет.</p>"}{chat}</div><div class="pilot-panel"><h2>История согласования</h2><ol class="pilot-history">{events}</ol></div>')
 
     def post(self,path,f):
+        if self.account_post(path,f):
+            return
+        if path=="/register" and not self.server.registration_open:
+            raise Problem(403,"Регистрация закрыта.")
         if path in ("/register","/login"):
             if self.user:
                 self.redirect("/")
@@ -404,13 +425,9 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignV
                 raise Problem(400,"Проверь логин и пароль.")
             key=token_hash(self.client_address[0]+":"+username)
             now=int(time.time())
+            accounts.rate_limit(self.db,key)
+            # Keep credential validation and issuing the session atomic with password resets.
             self.db.execute("BEGIN IMMEDIATE")
-            self.db.execute("DELETE FROM login_attempts WHERE until <= ?",(now,))
-            row=self.db.execute("SELECT count FROM login_attempts WHERE key=?",(key,)).fetchone()
-            if row and row[0]>=8:
-                raise Problem(429,"Слишком много попыток. Попробуй через 15 минут.")
-            self.db.execute("INSERT INTO login_attempts VALUES (?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1",(key,now+900))
-            self.db.commit()
             if path=="/register":
                 name=f.get("name","").strip()
                 role=f.get("role","")
@@ -419,7 +436,6 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignV
                 try:
                     cursor=self.db.execute("INSERT INTO users(username,password,name,role,created_at) VALUES (?,?,?,?,?)",(username,password_hash(password),name,role,now))
                     user_id=cursor.lastrowid
-                    self.db.commit()
                 except sqlite3.IntegrityError:
                     raise Problem(409,"Этот логин уже используется.") from None
             else:
@@ -531,13 +547,16 @@ class Handler(ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignV
     def add_history(self,sid,action,rev,note,details,now):
         self.db.execute("INSERT INTO history(shoot_id,actor,action,revision,note,details,at) VALUES (?,?,?,?,?,?,?)",(sid,self.user["id"],action,rev,note,json.dumps(details,ensure_ascii=False),now))
 
-def make_server(bind="127.0.0.1", port=8080, db_path=None, secure_cookie=False):
+def make_server(bind="127.0.0.1", port=8080, db_path=None, secure_cookie=False, closed_registration=False):
+    if bind not in ("127.0.0.1", "localhost"):
+        raise ValueError("Пилот разрешено запускать только на loopback (127.0.0.1).")
     default_db=ROOT / ".pilot-data" / "wkadre.sqlite3"
     path=Path(db_path or os.environ.get("WKADRE_DB",default_db)).resolve()
     init_db(path)
     server=ThreadingHTTPServer((bind,port),Handler)
     server.db_path=path
     server.secure_cookie=secure_cookie
+    server.registration_open=not closed_registration
     return server
 
 if __name__=="__main__":
@@ -545,6 +564,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description="Wkadre private test pilot")
     parser.add_argument("--bind",default="127.0.0.1")
     parser.add_argument("--port",default=8080,type=int)
+    parser.add_argument("--closed-registration",action="store_true",help="Disable new pilot accounts")
     server=make_server(**vars(parser.parse_args()))
     print(f"Pilot: http://{server.server_address[0]}:{server.server_address[1]}/ (synthetic data only)",flush=True)
     server.serve_forever()
