@@ -72,6 +72,77 @@ class PilotTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
 
+    def test_showcase_fresh_seed_has_independent_real_routes(self):
+        from server.showcase import create_showcase
+        demo_path=self.db.parent/"showcase.sqlite3"
+        pw=create_showcase(demo_path)
+        with connect(demo_path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM users").fetchone()[0],6)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM shoot_reviews").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM shoots").fetchone()[0],4)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM shoot_deliveries").fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM casting_applications").fetchone()[0],5)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+        with self.assertRaises(FileExistsError):
+            create_showcase(demo_path)
+        with self.assertRaises(FileExistsError):
+            create_showcase(self.db)
+        server=make_server(port=0,db_path=demo_path,closed_registration=True)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            photo,model,makeup,brand=[Client(f"http://127.0.0.1:{server.server_port}") for _ in range(4)]
+            for client,role in ((photo,"photo"),(model,"model"),(makeup,"makeup"),(brand,"brand")):
+                client.request("/")
+                self.assertEqual(client.request("/login",{"username":"demo_"+role,"password":pw})[0],200)
+                self.assertIn("Твои люди.",client.request("/")[1])
+                self.assertIn("Демо",client.request("/catalog")[1])
+                self.assertIn("Демо",client.request("/portfolio")[1])
+            self.assertIn("Демо · Студия",photo.request("/locations")[1])
+            self.assertIn("Демо · Реквизит",photo.request("/teams/1/budget")[1])
+            self.assertIn("Демо · Фото",brand.request("/teams/2/budget")[1])
+            self.assertEqual(model.request("/teams/1/budget")[0],404)
+            self.assertEqual(makeup.request("/teams/2/budget")[0],404)
+            self.assertEqual(brand.request("/teams/1/budget")[0],404)
+            self.assertIn("Демо · Editorial",makeup.request("/teams/1")[1])
+            self.assertIn("12 обработанных кадров",photo.request("/shoots/2")[1])
+            self.assertEqual(makeup.request("/shoots/2")[0],404)
+            self.assertIn("Условный комплект из 8 кадров",model.request("/shoots/3/deliverables")[1])
+            self.assertEqual(makeup.request("/shoots/3/deliverables")[0],404)
+            self.assertIn("Демо · Приватная заметка",brand.request("/castings/2")[1])
+            self.assertNotIn("Демо · Приватная заметка",model.request("/castings/2")[1])
+            self.assertIn("Демо · Модели editorial",photo.request("/collections")[1])
+            self.assertNotIn("Демо · Модели editorial",model.request("/collections")[1])
+        finally:
+            server.shutdown();server.server_close();thread.join()
+
+    def test_demo_csp_static_allowlist_and_cross_origin_posts(self):
+        with self.a.opener.open(self.base+"/demo/") as r:
+            self.assertEqual(r.headers["X-Frame-Options"],"DENY")
+            self.assertIn("connect-src 'none'",r.headers["Content-Security-Policy"])
+            self.assertIn("form-action 'none'",r.headers["Content-Security-Policy"])
+        with self.a.opener.open(self.base+"/demo/app.js") as r:
+            self.assertEqual(r.status,200)
+        for route in ("/demo/../server/app.py","/demo/.pilot-data/wkadre.sqlite3","/demo/assets/demo/unknown.txt"):
+            try:
+                self.a.opener.open(self.base+route)
+                self.fail("Invalid demo path should not load")
+            except urllib.error.HTTPError as r:
+                self.assertEqual(r.code,404)
+                self.assertIn("script-src 'sha256-",r.headers["Content-Security-Policy"])
+                self.assertEqual(r.headers["X-Frame-Options"],"DENY")
+        self.a.request("/profile")
+        fields={"csrf":self.a.csrf,"name":"Forged","role":"Фотограф"}
+        payload=urllib.parse.urlencode(fields).encode()
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.a.opener.open(urllib.request.Request(self.base+"/profile",payload,{"Origin":"https://unrelated.invalid"}))
+        self.assertEqual(cm.exception.code,403)
+        self.assertNotIn("Forged",self.a.request("/profile")[1])
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.a.opener.open(urllib.request.Request(self.base+"/profile",payload,{"Sec-Fetch-Site":"cross-site"}))
+        self.assertEqual(cm.exception.code,403)
+        self.assertNotIn("Forged",self.a.request("/profile")[1])
+
     def test_moscow_clock_day_boundary_and_actual_end(self):
         from datetime import datetime, timezone
         from unittest.mock import patch

@@ -34,7 +34,10 @@ from server.design import DesignViews
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BODY = 80_000
 SESSION_TTL = 7 * 86400
-STATIC = {p.name for p in ROOT.iterdir() if p.is_file() and p.suffix in (".js", ".css")} | {"index.html"}
+# Legacy demo only exposes resources named by its checked-in HTML and image assets in its demo directory.
+STATIC = set(re.findall(r'(?:src|href)="([a-zA-Z0-9_.-]+\.(?:js|css))(?:\?[^"]*)?"',(ROOT/"index.html").read_text(encoding="utf-8"))) | {"index.html"}
+DEMO_IMAGES = {"assets/demo/"+p.name for p in (ROOT/"assets/demo").iterdir()
+               if p.is_file() and p.suffix.lower() in (".jpg",".jpeg",".png",".webp",".gif",".svg")}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
  id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password TEXT NOT NULL, name TEXT NOT NULL,
@@ -126,16 +129,21 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
         # Do not log account names, requests, or user content.
         pass
 
-    def send_content(self, status, content, mime="text/html; charset=utf-8", headers=()):
+    def send_content(self, status, content, mime="text/html; charset=utf-8", headers=(), legacy_static=False):
         body = content.encode() if isinstance(content, str) else content
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
-        if not self.path.startswith("/demo/"):
-            self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Frame-Options", "DENY")
+        if legacy_static:
+            # The original prototype is a local, browser-only demo. It needs its JS
+            # and local data/blob media, but does not need network API calls or forms.
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; object-src 'none'; worker-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        else:
             self.send_header("Content-Security-Policy", f"default-src 'self'; style-src 'self'; img-src 'self'; script-src '{pwa_support.REGISTER_HASH}'; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header("Permissions-Policy","camera=(), microphone=(), geolocation=()")
         self.send_header("Cache-Control", "no-store")
         for key, value in headers:
             self.send_header(key, value)
@@ -221,7 +229,7 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
             target = ROOT / "index.html"
         elif path.startswith("/demo/"):
             rel = path[len("/demo/"):]
-            if rel in STATIC or (rel.startswith("assets/") and re.fullmatch(r"assets/[a-zA-Z0-9_.\-/]+", rel)):
+            if rel in STATIC or rel in DEMO_IMAGES:
                 target = (ROOT / rel).resolve()
                 if not target.is_relative_to(ROOT) or (rel.startswith("assets/") and not target.is_relative_to(ROOT / "assets")):
                     return False
@@ -232,7 +240,7 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
         if not target.is_file():
             return False
         mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        self.send_content(200, target.read_bytes(), mime)
+        self.send_content(200, target.read_bytes(), mime,legacy_static=path.startswith("/demo/"))
         return True
 
     def valid_host(self):
@@ -254,6 +262,13 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
         self.new_cookie=None
         if not self.valid_host():
             self.send_content(403,"Неверный адрес локального пилота.","text/plain; charset=utf-8")
+            return
+        origin=self.headers.get("Origin")
+        if (origin is not None and origin != "http://"+self.headers["Host"]) or self.headers.get("Sec-Fetch-Site")=="cross-site":
+            self.send_content(403,"Запрос должен исходить из этого пилота.","text/plain; charset=utf-8")
+            return
+        if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length",[]))!=1:
+            self.send_content(400,"Некорректный запрос.","text/plain; charset=utf-8")
             return
         self.handle_request(True)
 

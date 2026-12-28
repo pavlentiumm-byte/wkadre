@@ -103,12 +103,17 @@ def create_demo(path):
 def main():
     parser=argparse.ArgumentParser(description="Wkadre local synthetic demo; creates a new database each time")
     parser.add_argument("--port",default=8081,type=int)
+    parser.add_argument("--showcase",action="store_true",help="Create richer synthetic examples in a new private database")
     args=parser.parse_args()
     base=ROOT/".pilot-data"
     base.mkdir(mode=0o700,parents=True,exist_ok=True)
     folder=Path(tempfile.mkdtemp(prefix="demo-",dir=base))
     path=folder/"demo.sqlite3"
-    password=create_demo(path)
+    if args.showcase:
+        from server.showcase import create_showcase
+        password=create_showcase(path)
+    else:
+        password=create_demo(path)
     print("Только локальный пилот и вымышленные материалы. Даты и время: МСК (UTC+03).",flush=True)
     print(f"База: {path}",flush=True)
     print("Тестовые логины: "+", ".join(u[0] for u in DEMO_USERS),flush=True)
