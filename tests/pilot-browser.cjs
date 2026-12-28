@@ -47,6 +47,22 @@ async function run(){
   await a.goto(new URL('/catalog',base).href);
   await a.locator('[name=role]').selectOption('Модель');
   await a.getByRole('button',{name:'Найти'}).click();
+  // Explicit saved filter and private candidate collection reuse the actual catalog.
+  await a.locator('.pilot-save-search summary').click();
+  await a.locator('form[action="/saved-searches"] [name=title]').fill('Model search test');
+  await a.getByRole('button',{name:'Сохранить поиск',exact:true}).click();
+  await a.waitForURL('**/saved-searches');
+  await a.getByRole('link',{name:'Открыть поиск',exact:true}).click();
+  await a.waitForURL('**/catalog?*');
+  assert.equal(await a.locator('[name=role]').inputValue(),'Модель');
+  await a.locator('.pilot-person').filter({has:a.getByRole('link',{name:'Test Bob',exact:true})}).getByRole('link',{name:'В подборку'}).click();
+  await a.locator('form[action="/people/2/collection"] [name=title]').fill('Synthetic collection');
+  await a.getByRole('button',{name:'Создать и добавить'}).click();
+  await a.waitForURL('**/collections/1');
+  assert.match(await a.locator('main').innerText(),/Test Bob/);
+  const privateCollection=await b.goto(a.url());
+  assert.equal(privateCollection.status(),404);
+  await a.goto(new URL('/saved-searches/1',base).href);
   await a.getByRole('link',{name:'Test Bob',exact:true}).click();
   assert.match(await a.locator('main').innerText(),/3000 ₽\/час/);
   await a.getByRole('button',{name:'В избранное'}).click();
@@ -134,6 +150,9 @@ async function run(){
   await b.locator('input[name=photo]').setInputFiles(generated);
   await b.locator('form[action="/portfolio/1/upload"] [name=caption]').fill('Geometric test frame');
   await b.getByRole('button',{name:'Загрузить'}).click();
+  await b.getByRole('button',{name:'Сделать обложкой'}).click();
+  await b.waitForURL('**/portfolio');
+  assert.match(await b.locator('main').innerText(),/Выбрано конкретное фото/);
   await a.goto(new URL('/people/2',base).href);
   assert.match(await a.locator('main').innerText(),/Studio portrait service/);
   assert.match(await a.locator('main').innerText(),/Synthetic editorial series/);

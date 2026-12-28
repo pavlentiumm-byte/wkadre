@@ -157,3 +157,11 @@ main :is(h1,h2,h3){overflow-wrap:anywhere}
 @media(display-mode:standalone){
  body>main{padding-top:max(12px,env(safe-area-inset-top,0px))}
 }
+.pilot-card-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}
+.pilot-card-quick a{font-size:12px;padding:8px 5px;text-align:center;min-width:0;overflow-wrap:anywhere}
+.pilot-search-controls summary,.pilot-save-search summary{cursor:pointer;min-height:44px;display:list-item;padding:12px 0;font-weight:600}
+.pilot-save-search{margin-top:12px;margin-bottom:12px}
+.pilot-chosen-cover{width:min(180px,100%);aspect-ratio:4/5;object-fit:cover;border-radius:12px}
+@media(max-width:560px){.pilot-card-quick{grid-template-columns:1fr}}
+.pilot-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px;margin:20px 0}
+.pilot-pager span{color:var(--muted)}

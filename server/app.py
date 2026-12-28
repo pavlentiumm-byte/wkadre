@@ -13,14 +13,15 @@ import time
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlencode
 from server import profiles, castings, communication as com, teams, design, accounts, availability, reviews, locations, inspiration
 from server.accounts import AccountViews
 from server.availability import AvailabilityViews
 from server.reviews import ReviewViews
 from server.locations import LocationViews
 from server.inspiration import InspirationViews
-from server import briefs, pwa_support
+from server import briefs, pwa_support, discovery_views
+from server.discovery_views import DiscoveryViews
 from server.common import normalize_terms, Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
 from server.casting_views import CastingViews
@@ -111,9 +112,10 @@ def init_db(path):
         db.executescript(reviews.SCHEMA)
         db.executescript(locations.SCHEMA)
         db.executescript(inspiration.SCHEMA)
+        db.executescript(discovery_views.SCHEMA)
     path.chmod(0o600)
 
-class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
+class Handler(DiscoveryViews, InspirationViews, LocationViews, ReviewViews, AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -183,10 +185,10 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
         route=urlsplit(self.path).path
         if route=="/" and urlsplit(self.path).query and user:
             route="/catalog"
-        active="/catalog" if route.startswith("/people") else "/profile" if route.startswith(("/services","/portfolio","/blocks","/settings")) else "/calendar" if route.startswith("/availability") else "/"+route.split("/")[1]
+        active="/catalog" if route.startswith(("/people","/collections","/saved-searches")) else "/profile" if route.startswith(("/services","/portfolio","/blocks","/settings")) else "/calendar" if route.startswith("/availability") else "/"+route.split("/")[1]
         mobile_primary=("/", "/catalog", "/castings", "/dialogs", "/profile", "/login")
         links = "".join(f'<a href="{href}" title="{esc(label)}" class="{"pilot-nav-active" if href==active else ""}{" pilot-nav-extra" if href not in mobile_primary else ""}"'+(' aria-current="page"' if href==active else '')+f'>{design.nav_icon(href)}{label}</a>' for href,icon,label in nav)
-        quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a><a href="/locations">Локации</a><a href="/inspiration">Вдохновение</a></nav>' if user else ""
+        quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a><a href="/collections">Подборки</a><a href="/locations">Локации</a><a href="/inspiration">Вдохновение</a></nav>' if user else ""
         prefs=design.appearance(self.db,user)
         intro="" if title in ("Главная","Творчество начинается здесь") else f'<section class="intro"><span class="eyebrow">ВКАДРЕ / РАБОЧИЙ ПИЛОТ</span><h1>{esc(title)}</h1></section>'
         header = self.form("/logout", "", "Выйти") if user else '<a href="/login">Войти</a>'
@@ -303,7 +305,7 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
             self.page("Творчество начинается здесь", design.landing_hero(False)+'<div class="pilot-auth" id="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'<a href="/recover">Забыл пароль?</a></section>'+registration+'</div>')
             return
         require_user(self.user)
-        if self.inspiration_get(path,query) or self.location_get(path,query) or self.review_get(path) or self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
+        if self.discovery_get(path) or self.inspiration_get(path,query) or self.location_get(path,query) or self.review_get(path) or self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
             return
         if path=="/" and not query:
             self.dashboard()
@@ -311,7 +313,7 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
         if path in ("/", "/catalog", "/favorites"):
             q = query.get("q","")[:100].casefold()
             role, city, tfp = query.get("role",""), query.get("city","")[:100].casefold(), query.get("tfp","")
-            rows = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id != ? ORDER BY id DESC LIMIT 500", (self.user["id"],)).fetchall()
+            rows = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id != ? ORDER BY id DESC", (self.user["id"],)).fetchall()
             max_rate=profiles.optional_int(query.get("max_rate",""),"Цена",0,999999999)
             min_height=profiles.optional_int(query.get("min_height",""),"Рост",100,230) if role=="Модель" else None
             max_turnaround=profiles.optional_int(query.get("max_turnaround",""),"Срок обработки",1,180) if role in ("Фотограф","Видеограф") else None
@@ -342,17 +344,36 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
                     continue
                 if max_turnaround is not None and (not details.get("turnaround") or int(details["turnaround"])>max_turnaround):
                     continue
-                rate = f'от {p["rate"]} ₽/час' if p["rate"] is not None else "Цена обсуждается"
-                cover=self.db.execute("SELECT i.id FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id WHERE p.user_id=? ORDER BY i.id LIMIT 1",(p["id"],)).fetchone()
-                portrait=f'<img class="pilot-cover" src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио">' if cover else f'<div class="pilot-avatar" aria-hidden="true"><span>{esc(p["name"][:1].upper())}</span><small>Без фото</small></div>'
-                extra=f' · {esc(details["height"])} см' if details.get("height") else ''
-                rating=reviews.summary(self.db,p["id"],self.user["id"])
-                cards.append((score,p["id"],f'<article class="card pilot-person">{portrait}<div class="card-info"><a class="person-name" href="/people/{p["id"]}">{esc(p["name"])}</a><p class="location">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}{extra}</p><p>{esc(p["specialties"] or "Специализация не указана")}</p><p>{esc(rate)}'+(' · TFP' if p["tfp"] else '')+f'</p><p class="pilot-review-summary">{esc(rating)}</p>{match_reason}<a class="primary" href="/people/{p["id"]}">Открыть профиль</a></div></article>'))
+                cards.append((score,p["id"],p,details,match_reason))
             if recommended:
                 cards.sort(key=lambda c:(-c[0],-c[1]))
+            raw_page=query.get("page","1")
+            if not re.fullmatch(r"[0-9]{1,6}",raw_page) or int(raw_page)<1:
+                raise Problem(400,"Некорректная страница.")
+            per_page=24
+            total=len(cards)
+            last=max(1,(total+per_page-1)//per_page)
+            current=min(int(raw_page),last)
+            shown=cards[(current-1)*per_page:current*per_page]
+            rendered=[]
+            for score,_pid,p,details,match_reason in shown:
+                rate = f'от {p["rate"]} ₽/час' if p["rate"] is not None else "Цена обсуждается"
+                cover=profiles.profile_cover(self.db,p["id"])
+                portrait=f'<img class="pilot-cover" loading="lazy" src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио">' if cover else f'<div class="pilot-avatar" aria-hidden="true"><span>{esc(p["name"][:1].upper())}</span><small>Без фото</small></div>'
+                extra=f' · {esc(details["height"])} см' if details.get("height") else ''
+                rating=reviews.summary(self.db,p["id"],self.user["id"])
+                rendered.append(f'<article class="card pilot-person">{portrait}<div class="card-info"><a class="person-name" href="/people/{p["id"]}">{esc(p["name"])}</a><p class="location">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}{extra}</p><p>{esc(p["specialties"] or "Специализация не указана")}</p><p>{esc(rate)}'+(' · TFP' if p["tfp"] else '')+f'</p><p class="pilot-review-summary">{esc(rating)}</p>{match_reason}<a class="primary" href="/people/{p["id"]}">Открыть профиль</a><div class="pilot-card-quick"><a class="pilot-secondary" href="/people/{p["id"]}/invite">Съемка</a><a class="pilot-secondary" href="/people/{p["id"]}/collection">В подборку</a></div></div></article>')
+
+            page_params={k:query[k] for k in (*discovery_views.KEYS,"available_date","available_time","available_duration") if query.get(k)}
+            base="/favorites" if path=="/favorites" else "/catalog"
+            def page_url(n):
+                return esc(base+"?"+urlencode(dict(page_params,page=n)))
+            paging=""
+            if last>1:
+                paging='<nav class="pilot-pager" aria-label="Страницы каталога">'+(f'<a class="pilot-secondary" href="{page_url(current-1)}">Назад</a>' if current>1 else '')+f'<span>Страница {current} из {last}</span>'+(f'<a class="pilot-secondary" href="{page_url(current+1)}">Далее</a>' if current<last else '')+'</nav>'
             role_filter=field("min_height","Рост от, см",query.get("min_height",""),limit=3) if role=="Модель" else field("max_turnaround","Срок обработки до, дней",query.get("max_turnaround",""),limit=3) if role in ("Фотограф","Видеограф") else ""
             search = f'<form class="pilot-filters" action="{"/favorites" if path=="/favorites" else "/catalog"}" method="get">'+field("q","Поиск",query.get("q",""),limit=100)+select("role","Профессия",[("","Все")]+[(r,r) for r in ROLES],role)+field("city","Город",query.get("city",""),limit=100)+field("max_rate","Цена до, ₽/час",query.get("max_rate",""),limit=9)+role_filter+availability.search_fields(query)+select("sort","Порядок",[("","Новые профили"),("recommended","Рекомендации по профилю")],query.get("sort",""))+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if tfp else ""}> TFP</label><button class="primary">Найти</button></form>'
-            self.page("Избранное" if path=="/favorites" else "Найди свою команду", ('<p><a class="pilot-secondary" href="/locations/favorites">Избранные локации</a></p>' if path=="/favorites" else '<p><a class="pilot-secondary" href="/locations">Студии и локации</a></p>')+ '<p class="pilot-catalog-intro">Реальные тестовые профили участников. Выбери профессию, город и условия. Поиск по дате показывает лишь явно предложенные часы; совпадение не является бронированием. Рекомендации основаны на городе, профессии, TFP и общих жанрах, а не популярности.</p>'+search+f'<p class="results">Найдено: {len(cards)}</p><div class="grid">'+("".join(c[2] for c in cards) or '<p class="empty">Пока нет подходящих профилей.</p>')+'</div>')
+            self.page("Избранное" if path=="/favorites" else "Найди свою команду", '<p><a class="pilot-secondary" href="/collections">Мои подборки</a> <a class="pilot-secondary" href="/saved-searches">Мои поиски</a></p>'+('<p><a class="pilot-secondary" href="/locations/favorites">Избранные локации</a></p>' if path=="/favorites" else '<p><a class="pilot-secondary" href="/locations">Студии и локации</a></p>')+ '<p class="pilot-catalog-intro">Реальные тестовые профили участников. Выбери профессию, город и условия. Поиск по дате показывает лишь явно предложенные часы; совпадение не является бронированием. Рекомендации основаны на городе, профессии, TFP и общих жанрах, а не популярности.</p>'+'<details class="pilot-search-controls" open><summary>Фильтры каталога</summary>'+search+'</details>'+(self.saved_search_panel(query) if path!="/favorites" else "")+f'<p class="results">Найдено: {total}</p><div class="grid">'+("".join(rendered) or '<p class="empty">Пока нет подходящих профилей.</p>')+'</div>'+paging)
             return
         if path == "/profile":
             u=self.user
@@ -369,11 +390,11 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
                 self.redirect("/profile")
                 return
             fav=self.db.execute("SELECT 1 FROM favorites WHERE owner=? AND person=?", (self.user["id"],p["id"])).fetchone()
-            cover=self.db.execute("SELECT i.id FROM portfolio_images i JOIN portfolio_projects pr ON pr.id=i.project_id WHERE pr.user_id=? ORDER BY i.id LIMIT 1",(p["id"],)).fetchone()
-            media=f'<figure class="pilot-profile-cover"><img src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио"><figcaption>Работа из портфолио</figcaption></figure>' if cover else f'<div class="pilot-profile-placeholder"><span>{esc(p["name"][:1].upper())}</span><small>Фото пока нет</small></div>'
+            cover=profiles.profile_cover(self.db,p["id"])
+            media=f'<figure class="pilot-profile-cover"><img loading="lazy" src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио"><figcaption>Работа из портфолио</figcaption></figure>' if cover else f'<div class="pilot-profile-placeholder"><span>{esc(p["name"][:1].upper())}</span><small>Фото пока нет</small></div>'
             rate=f'от {p["rate"]} ₽/час' if p["rate"] is not None else "Цена обсуждается"
             meta=f'<p class="pilot-profile-role">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}</p><div class="pilot-profile-tags"><span class="tag">{esc(rate)}</span>'+('<span class="tag">TFP</span>' if p["tfp"] else '')+'</div>'
-            hero=f'<section class="pilot-panel pilot-profile-hero">{media}<div class="pilot-profile-copy">{meta}<h2>{esc(p["specialties"] or "Творческая работа")}</h2><p class="pilot-text">{esc(p["bio"] or "Пользователь пока не добавил описание.")}</p><div class="pilot-profile-actions"><a class="primary" href="/people/{p["id"]}/invite">Предложить съемку</a><a class="pilot-secondary" href="/people/{p["id"]}/dialog">Написать</a></div>'+self.form(f'/people/{p["id"]}/favorite',"","Убрать из избранного" if fav else "В избранное")+'</div></section>'
+            hero=f'<section class="pilot-panel pilot-profile-hero">{media}<div class="pilot-profile-copy">{meta}<h2>{esc(p["specialties"] or "Творческая работа")}</h2><p class="pilot-text">{esc(p["bio"] or "Пользователь пока не добавил описание.")}</p><div class="pilot-profile-actions"><a class="primary" href="/people/{p["id"]}/invite">Предложить съемку</a><a class="pilot-secondary" href="/people/{p["id"]}/dialog">Написать</a><a class="pilot-secondary" href="/people/{p["id"]}/collection">В подборку</a></div>'+self.form(f'/people/{p["id"]}/favorite',"","Убрать из избранного" if fav else "В избранное")+'</div></section>'
             safety=f'<section class="pilot-panel pilot-safety"><h2>Безопасность</h2><a class="pilot-secondary" href="/people/{p["id"]}/report">Пожаловаться</a>'+self.form(f'/people/{p["id"]}/block','<label><input type="checkbox" name="confirm" value="1" required> Заблокировать профиль</label>',"Заблокировать")+'</section>'
             self.page(p["name"],hero+self.professional_show(p)+self.received_reviews(p["id"])+safety)
             return
@@ -515,7 +536,7 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
             return
         require_user(self.user)
         uid=self.user["id"]
-        if self.inspiration_post(path,f) or self.location_post(path,f) or self.review_post(path,f) or self.availability_post(path,f) or self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
+        if self.discovery_post(path,f) or self.inspiration_post(path,f) or self.location_post(path,f) or self.review_post(path,f) or self.availability_post(path,f) or self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
             return
         if path=="/logout":
             self.rotate_session(None)

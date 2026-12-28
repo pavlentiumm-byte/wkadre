@@ -71,6 +71,91 @@ class PilotTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
 
+    def test_private_saved_filters_and_collections(self):
+        import json
+        self.assertEqual(self.b.request("/profile",{"name":"Bob test","role":"Модель","city":"Test only","specialties":"Fashion","rate":"3000","tfp":"1"})[0],200)
+        search="/catalog?"+urllib.parse.urlencode({"role":"Модель","city":"Test only","max_rate":"4000","tfp":"1"})
+        page=self.a.request(search)[1]
+        self.assertIn("Bob test",page)
+        self.assertIn("Сохранить текущие фильтры",page)
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM saved_searches").fetchone()[0],0)
+            notifications=db.execute("SELECT COUNT(*) FROM notifications").fetchone()[0]
+        data={"title":"Private search <test>","filter_role":"Модель","filter_city":"Test only","filter_max_rate":"4000","filter_tfp":"1"}
+        self.assertEqual(self.a.request("/saved-searches",data,csrf=False)[0],403)
+        self.assertEqual(self.a.request("/saved-searches",dict(data,filter_available_date="2027-01-03"))[0],400)
+        self.assertEqual(self.a.request("/saved-searches",dict(data,filter_min_height="500"))[0],400)
+        self.assertEqual(self.a.request("/saved-searches",data)[0],200)
+        self.assertIn("Private search &lt;test&gt;",self.a.request("/saved-searches")[1])
+        self.assertNotIn("Private search",self.b.request("/saved-searches")[1])
+        self.assertEqual(self.b.request("/saved-searches/1")[0],404)
+        self.assertEqual(self.b.request("/saved-searches/1/delete",{"confirm":"1"})[0],404)
+        self.assertIn("Bob test",self.a.request("/saved-searches/1")[1])
+        self.assertEqual(self.a.request("/saved-searches",data)[0],409)
+        self.assertEqual(self.a.request("/collections",{"title":"Project shortlist"})[0],200)
+        self.assertEqual(self.b.request("/collections/1")[0],404)
+        self.assertEqual(self.b.request("/people/3/collection",{"collection":"1"})[0],404)
+        self.assertEqual(self.a.request("/people/2/collection",{"collection":"1"},csrf=False)[0],403)
+        self.assertEqual(self.a.request("/people/2/collection",{"collection":"1"})[0],200)
+        self.assertEqual(self.a.request("/people/2/collection",{"collection":"1"})[0],200)
+        self.assertIn("Bob test",self.a.request("/collections/1")[1])
+        self.assertNotIn("Project shortlist",self.b.request("/collections")[1])
+        self.assertEqual(self.b.request("/collections/1/members/2/remove",{})[0],404)
+        self.assertEqual(self.a.request("/people/3/collection",{"title":"Stylist list"})[0],200)
+        self.assertIn("Eve test",self.a.request("/collections/2")[1])
+        self.assertEqual(self.a.request("/collections/2/members/3/remove",{})[0],200)
+        self.assertNotIn("Eve test",self.a.request("/collections/2")[1])
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM collection_members").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM notifications").fetchone()[0],notifications)
+            from server.accounts import own_export
+            self.assertEqual(json.loads(own_export(db,1)["my_saved_searches"][0]["filters"])["role"],"Модель")
+            self.assertEqual(own_export(db,2)["my_collections"],[])
+        self.assertEqual(self.b.request("/people/1/block",{"confirm":"1"})[0],200)
+        self.assertNotIn("Bob test",self.a.request("/collections/1")[1])
+        self.assertNotIn("Bob test",self.a.request("/saved-searches/1")[1])
+        self.assertEqual(self.a.request("/people/2/collection",{"collection":"1"})[0],404)
+        self.assertEqual(self.a.request("/collections/1/delete",{"confirm":"1"})[0],200)
+        self.assertEqual(self.a.request("/saved-searches/1/delete",{"confirm":"1"})[0],200)
+        self.assertEqual(self.a.request("/saved-searches/1")[0],404)
+
+    def test_catalog_pages_exact_count_and_cover_selection(self):
+        import io
+        from PIL import Image
+        buf=io.BytesIO()
+        Image.new("RGB",(32,32),"green").save(buf,"JPEG")
+        raw=buf.getvalue()
+        with connect(self.db) as db:
+            for n in range(26):
+                db.execute("INSERT INTO users(username,password,name,role,created_at) VALUES(?,?,?,?,0)",(f"synthetic_{n}","not-login",f"Candidate {n:02d}","Модель"))
+            for title,kind in [("Snap set","snaps"),("Portfolio set","portfolio"),("Editorial set","editorial")]:
+                pid=db.execute("INSERT INTO portfolio_projects(user_id,title,description,credits,project_kind,created_at) VALUES(2,?,'','',?,0)",(title,kind)).lastrowid
+                db.execute("INSERT INTO portfolio_images(project_id,image,width,height,caption,created_at) VALUES(?,?,32,32,'synthetic',0)",(pid,raw))
+        page=self.a.request("/catalog")[1]
+        self.assertIn("Найдено: 28",page)
+        self.assertEqual(page.count('class="card pilot-person"'),24)
+        second=self.a.request("/catalog?page=2")[1]
+        self.assertIn("Найдено: 28",second)
+        self.assertEqual(second.count('class="card pilot-person"'),4)
+        self.assertEqual(self.a.request("/catalog?page=0")[0],400)
+        page=self.a.request("/people/2")[1]
+        self.assertIn('class="pilot-profile-cover"><img loading="lazy" src="/portfolio/images/2"',page)
+        self.assertEqual(self.b.request("/profile/cover",{"mode":"image","image":"1"})[0],404)
+        self.assertEqual(self.a.request("/profile/cover",{"mode":"image","image":"3"})[0],404)
+        self.assertEqual(self.b.request("/profile/cover",{"mode":"image","image":"3"},csrf=False)[0],403)
+        self.assertEqual(self.b.request("/profile/cover",{"mode":"image","image":"3"})[0],200)
+        self.assertIn('class="pilot-profile-cover"><img loading="lazy" src="/portfolio/images/3"',self.a.request("/people/2")[1])
+        # Moving selected series to snaps clears the selected cover; no automatic fallback.
+        self.assertEqual(self.b.request("/portfolio/3/edit",{"title":"Moved to snaps","kind":"snaps"})[0],200)
+        self.assertIn('class="pilot-profile-placeholder"',self.a.request("/people/2")[1])
+        self.assertEqual(self.b.request("/profile/cover",{"mode":"auto"})[0],200)
+        self.assertIn('class="pilot-profile-cover"><img loading="lazy" src="/portfolio/images/2"',self.a.request("/people/2")[1])
+        self.assertEqual(self.b.request("/profile/cover",{"mode":"none"})[0],200)
+        self.assertIn('class="pilot-profile-placeholder"',self.a.request("/people/2")[1])
+        self.assertEqual(self.b.request("/profile/cover",{"mode":"image","image":"2"})[0],200)
+        self.assertEqual(self.b.request("/portfolio/images/2/delete",{"confirm":"1"})[0],200)
+        self.assertIn('class="pilot-profile-placeholder"',self.a.request("/people/2")[1])
+
     def test_pwa_manifest_icons_and_static_requests_no_session(self):
         import json, io, base64, hashlib
         from PIL import Image

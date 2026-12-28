@@ -66,7 +66,11 @@ class ProfileViews:
             return True
         if path=="/portfolio":
             rows=self.db.execute("SELECT * FROM portfolio_projects WHERE user_id=? ORDER BY id DESC",(uid,)).fetchall()
-            self.page("Мое портфолио",'<div class="pilot-panel"><h2>Новая серия</h2><p>До 10 серий, по 8 фотографий в каждой. Используй только вымышленные тестовые фото и собственные изображения.</p>'+self.form("/portfolio",self.project_form(),"Создать серию")+'</div><div class="pilot-panel"><h2>Мои серии</h2>'+("".join(self.project_card(r,True) for r in rows) or '<p>Пока нет серий.</p>')+'</div>')
+            cover=profiles.profile_cover(self.db,uid)
+            cover_pref=self.db.execute("SELECT image_id FROM profile_covers WHERE user_id=?",(uid,)).fetchone()
+            status="Выбрано конкретное фото" if cover_pref and cover_pref["image_id"] else "Обложка скрыта" if cover_pref else "Автоматический выбор"
+            cover_card='<section class="pilot-panel"><h2>Обложка профиля</h2><p>В каталоге и профиле показывается только фото из обычной серии, не снепы. Выбери конкретный кадр внутри серии или скрой обложку.</p>'+ (f'<img class="pilot-chosen-cover" loading="lazy" src="/portfolio/images/{cover["id"]}" alt="Текущая обложка">' if cover else '<p>Обложка не отображается.</p>')+f'<p><span class="tag">{status}</span></p>'+self.form("/profile/cover",'<input type="hidden" name="mode" value="auto">',"Выбирать первое фото")+self.form("/profile/cover",'<input type="hidden" name="mode" value="none">',"Скрыть обложку")+'</section>'
+            self.page("Мое портфолио",cover_card+'<div class="pilot-panel"><h2>Новая серия</h2><p>До 10 серий, по 8 фотографий в каждой. Используй только вымышленные тестовые фото и собственные изображения.</p>'+self.form("/portfolio",self.project_form(),"Создать серию")+'</div><div class="pilot-panel"><h2>Мои серии</h2>'+("".join(self.project_card(r,True) for r in rows) or '<p>Пока нет серий.</p>')+'</div>')
             return True
         if match:=re.fullmatch(r"/portfolio/images/([0-9]{1,18})",path):
             row=self.db.execute("SELECT i.image,p.user_id FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id WHERE i.id=?",(int(match[1]),)).fetchone()
@@ -81,6 +85,9 @@ class ProfileViews:
             gallery=""
             for im in images:
                 controls=self.form(f'/portfolio/images/{im["id"]}/delete','<label><input type="checkbox" name="confirm" required value="1"> Удалить фото</label>',"Удалить") if owner else ""
+                if owner and row["project_kind"]!="snaps":
+                    current=self.db.execute("SELECT image_id FROM profile_covers WHERE user_id=?",(uid,)).fetchone()
+                    controls+= ('<p class="tag">Выбрана обложкой</p>' if current and current["image_id"]==im["id"] else self.form("/profile/cover",f'<input type="hidden" name="mode" value="image"><input type="hidden" name="image" value="{im["id"]}">',"Сделать обложкой"))
                 gallery+=f'<figure><img loading="lazy" src="/portfolio/images/{im["id"]}" alt="{esc(im["caption"] or row["title"])}"><figcaption>{esc(im["caption"])}</figcaption>{controls}</figure>'
             actions=""
             if owner:
@@ -94,6 +101,27 @@ class ProfileViews:
 
     def professional_post(self,path,f):
         uid=self.user["id"]
+        if path=="/profile/cover":
+            self.db.execute("BEGIN IMMEDIATE")
+            mode=f.get("mode","")
+            if mode=="auto":
+                self.db.execute("DELETE FROM profile_covers WHERE user_id=?",(uid,))
+            elif mode in ("none","image"):
+                iid=None
+                if mode=="image":
+                    raw=f.get("image","")
+                    if not re.fullmatch(r"[0-9]{1,18}",raw):
+                        raise Problem(400,"Укажи фото.")
+                    iid=int(raw)
+                    if not self.db.execute("""SELECT 1 FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id
+                        WHERE i.id=? AND p.user_id=? AND p.project_kind!='snaps'""",(iid,uid)).fetchone():
+                        raise Problem(404,"Фото недоступно для обложки.")
+                self.db.execute("INSERT INTO profile_covers(user_id,image_id) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET image_id=excluded.image_id",(uid,iid))
+            else:
+                raise Problem(400,"Укажи режим обложки.")
+            self.db.commit()
+            self.redirect("/portfolio")
+            return True
         if path=="/profile/details":
             d=profiles.validate_details(self.user["role"],f)
             self.db.execute("INSERT INTO professional_details VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET role=excluded.role,fields=excluded.fields",(uid,self.user["role"],json.dumps(d,ensure_ascii=False)))
@@ -169,6 +197,8 @@ class ProfileViews:
             if match:
                 self.db.execute("DELETE FROM inspiration_posts WHERE project_id=?",(pid,))
                 self.db.execute("UPDATE portfolio_projects SET title=?,description=?,credits=?,project_kind=? WHERE id=? AND user_id=?",(title,description,credits,kind,pid,uid))
+                if kind=="snaps":
+                    self.db.execute("UPDATE profile_covers SET image_id=NULL WHERE user_id=? AND image_id IN (SELECT id FROM portfolio_images WHERE project_id=?)",(uid,pid))
             else:
                 cursor=self.db.execute("INSERT INTO portfolio_projects(user_id,title,description,credits,project_kind,created_at) VALUES (?,?,?,?,?,?)",(uid,title,description,credits,kind,int(time.time())))
                 pid=cursor.lastrowid

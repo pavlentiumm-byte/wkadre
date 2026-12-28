@@ -71,6 +71,9 @@ def own_export(db,uid):
         "my_location_favorites":rows("SELECT location_id FROM location_favorites WHERE user_id=?"),
         "my_location_options":rows("SELECT shoot_id,location_id FROM shoot_location_options WHERE user_id=?"),
         "my_availability":rows("SELECT starts,ends,kind FROM availability_slots WHERE user_id=?"),
+        "my_saved_searches":rows("SELECT title,filters FROM saved_searches WHERE owner=?"),
+        "my_collections":[dict(c,people=[r[0] for r in db.execute("SELECT person FROM collection_members WHERE collection_id=?",(c["id"],))]) for c in rows("SELECT id,title FROM candidate_collections WHERE owner=?")],
+        "my_profile_cover":rows("SELECT image_id FROM profile_covers WHERE user_id=?"),
         "my_favorites":rows("SELECT person FROM favorites WHERE owner=?"),
     }
 

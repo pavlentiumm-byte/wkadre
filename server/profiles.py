@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS portfolio_images (
  image BLOB NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, caption TEXT NOT NULL, created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS portfolio_project ON portfolio_images(project_id);
+CREATE TABLE IF NOT EXISTS profile_covers(
+ user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ image_id INTEGER REFERENCES portfolio_images(id) ON DELETE SET NULL
+);
 """
 
 # Each field: (label, max length, optional inclusive numeric bounds).
@@ -52,6 +56,16 @@ ROLE_FIELDS = {
  "Другое": {"direction": ("Направление работы", 200, None)},
 }
 PROJECT_KINDS = {"portfolio": "Портфолио", "snaps": "Снепы", "commercial": "Коммерческий проект", "editorial": "Editorial"}
+
+def profile_cover(db,uid):
+    chosen=db.execute("SELECT image_id FROM profile_covers WHERE user_id=?",(uid,)).fetchone()
+    if chosen:
+        if chosen["image_id"] is None:
+            return None
+        return db.execute("""SELECT i.id FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id
+          WHERE i.id=? AND p.user_id=? AND p.project_kind!='snaps'""",(chosen["image_id"],uid)).fetchone()
+    return db.execute("""SELECT i.id FROM portfolio_images i JOIN portfolio_projects p ON p.id=i.project_id
+        WHERE p.user_id=? AND p.project_kind!='snaps' ORDER BY i.id LIMIT 1""",(uid,)).fetchone()
 
 def fields_for(role):
     return COMMON | ROLE_FIELDS.get(role, {})
