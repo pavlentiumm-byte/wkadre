@@ -178,3 +178,68 @@ main :is(h1,h2,h3){overflow-wrap:anywhere}
 .pilot-plan-card li{margin:8px 0}
 
 .pilot-mobile-shortcuts a[aria-current="page"]{background:var(--nav-active);color:var(--ink);font-weight:600}
+
+/* Focused workspace. Main routes first; rare routes stay in native disclosures. */
+body>aside.pilot-sidebar{padding:24px 16px;overflow:visible;z-index:25}
+.pilot-sidebar-top{display:flex;align-items:center;justify-content:space-between;gap:4px;position:relative;margin:0 0 24px}
+.pilot-brand{display:flex;align-items:center;gap:6px;min-width:0;font-size:23px;letter-spacing:-.7px;color:var(--ink);font-weight:650;min-height:44px}
+.pilot-brand .pilot-brand-mark{font-size:21px;margin:0}
+.pilot-brand .pilot-brand-text{font-size:23px;margin:0}
+.pilot-sidebar-toggle{min-width:36px;width:36px;min-height:44px;display:inline-grid;place-items:center;border:1px solid var(--line);border-radius:11px;color:var(--muted)}
+.pilot-sidebar-toggle[hidden]{display:none!important}
+.pilot-sidebar-toggle:hover{background:var(--soft)}
+body>aside>.pilot-main-nav{display:grid;gap:5px;width:100%;margin:0;align-items:stretch}
+.pilot-nav-link,.pilot-more summary{display:flex;align-items:center;gap:10px;justify-content:flex-start;min-height:44px;color:var(--ink);font-size:13px;font-weight:450;border-radius:10px;padding:9px 10px;line-height:1.2;text-align:left;text-decoration:none}
+body>aside>.pilot-main-nav>a{font-size:13px;padding:9px 10px;text-align:left}
+.pilot-nav-link>svg,.pilot-more summary>svg{flex-shrink:0}
+.pilot-nav-link:hover,.pilot-more summary:hover,.pilot-more-active>summary{background:var(--soft);text-decoration:none}
+.pilot-nav-link.pilot-nav-active{background:var(--nav-active);color:var(--ink);font-weight:600}
+.pilot-nav-label{font-size:13px;overflow-wrap:anywhere;line-height:1.2}
+.pilot-more{position:relative;min-width:0}
+.pilot-more summary,.pilot-account-menu>summary{list-style:none;cursor:pointer}
+.pilot-more summary::-webkit-details-marker,.pilot-account-menu>summary::-webkit-details-marker{display:none}
+.pilot-more summary:focus-visible,.pilot-account-menu>summary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.pilot-more-list{padding:2px 0 4px 8px;display:grid;gap:2px}
+.pilot-more:not([open]) .pilot-more-list{display:none}
+.pilot-more-list a{min-height:44px;font-size:12px}
+.pilot-sidebar-note{margin-top:auto;margin-bottom:0;padding:16px 8px 0;color:var(--muted);font-size:10px}
+.pilot-header{flex-wrap:nowrap;gap:8px;flex-shrink:0}
+.pilot-notification-link,.pilot-account-menu>summary{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;position:relative;color:var(--ink);border:1px solid var(--line);border-radius:11px;background:var(--surface)}
+.pilot-notification-link:hover,.pilot-account-menu>summary:hover{background:var(--soft);text-decoration:none}
+.pilot-notification-count{font-size:10px;min-width:15px;position:absolute;top:3px;right:3px;background:var(--accent);color:var(--button-ink);padding:2px 3px;border-radius:12px;text-align:center;line-height:1}
+.pilot-account-menu{position:relative}
+.pilot-account-popover{z-index:45;position:absolute;top:calc(100% + 8px);right:0;width:220px;max-width:calc(100vw - 32px);max-height:min(65vh,460px);overflow:auto;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 30px #00000014;font-size:13px}
+.pilot-account-menu:not([open]) .pilot-account-popover{display:none}
+.pilot-account-name{font-size:12px;font-weight:600;color:var(--muted);overflow-wrap:anywhere;padding:8px 10px}
+.pilot-account-popover .pilot-nav-link{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;text-align:left;color:var(--ink);padding:9px 10px;font-size:13px}
+.pilot-account-logout{border-top:1px solid var(--line);margin-top:5px;padding:8px 0 0}
+.pilot-account-logout form .primary,.pilot-account-logout [data-preview-form] .primary{width:100%;background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+.pilot-account-more{display:none}
+@media(min-width:801px){
+ :root[data-sidebar="collapsed"] body>aside.pilot-sidebar{width:75px;padding:20px 10px;align-items:center}
+ :root[data-sidebar="collapsed"] main{margin-left:75px}
+ :root[data-sidebar="collapsed"] .pilot-sidebar-top{flex-direction:column;justify-content:center;gap:4px}
+ :root[data-sidebar="collapsed"] .pilot-brand-text,:root[data-sidebar="collapsed"] .pilot-sidebar-note{display:none}
+ :root[data-sidebar="collapsed"] body>aside>.pilot-main-nav>a,:root[data-sidebar="collapsed"] .pilot-more summary{justify-content:center;padding:10px}
+ :root[data-sidebar="collapsed"] .pilot-main-nav>a .pilot-nav-label,:root[data-sidebar="collapsed"] .pilot-more summary .pilot-nav-label{display:none}
+ :root[data-sidebar="collapsed"] .pilot-more-list{position:absolute;left:calc(100% + 10px);top:0;width:190px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px #00000015;padding:6px}
+}
+@media(min-width:561px) and (max-width:800px){
+ body>aside.pilot-sidebar{width:75px;padding:20px 10px;align-items:center}
+ .pilot-sidebar-top{justify-content:center}
+ .pilot-brand-text,.pilot-sidebar-note,.pilot-sidebar-toggle{display:none!important}
+ body>aside>.pilot-main-nav>a,.pilot-more summary{justify-content:center;padding:10px}
+ .pilot-main-nav>a .pilot-nav-label,.pilot-more summary .pilot-nav-label{display:none}
+ .pilot-more-list{position:absolute;left:calc(100% + 10px);top:0;width:190px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px #00000015;padding:6px}
+}
+@media(max-width:560px){
+ body>aside.pilot-sidebar{height:66px;width:100%;padding:0;display:block}
+ .pilot-sidebar-top,.pilot-sidebar-note,.pilot-sidebar-toggle,.pilot-more{display:none!important}
+ body>aside>.pilot-main-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));height:100%;width:100%;gap:2px;padding:3px 4px;overflow:visible}
+ body>aside>.pilot-main-nav>a{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;min-width:0;min-height:56px;padding:4px 0}
+ body>aside>.pilot-main-nav>a .pilot-nav-label{font-size:9px;white-space:nowrap;letter-spacing:-.025em}
+ .pilot-header{flex-wrap:nowrap;gap:6px}
+ .pilot-account-more{display:block;border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+ .pilot-account-more>p{font-size:11px;color:var(--muted);padding:6px 10px}
+ .pilot-account-popover{width:220px}
+}

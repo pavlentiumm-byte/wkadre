@@ -16,11 +16,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlencode
 from server import profiles, castings, communication as com, teams, design, accounts, availability, reviews, locations, inspiration
 from server.accounts import AccountViews
+from server import settings_views
+from server.settings_views import SettingsViews
 from server.availability import AvailabilityViews
 from server.reviews import ReviewViews
 from server.locations import LocationViews
 from server.inspiration import InspirationViews
-from server import briefs, pwa_support, discovery_views, delivery, project_budget, project_plan, pricing
+from server import briefs, pwa_support, discovery_views, delivery, project_budget, project_plan, pricing, navigation
 from server.project_budget import BudgetViews
 from server.delivery import DeliveryViews
 from server.discovery_views import DiscoveryViews
@@ -115,6 +117,7 @@ def init_db(path):
         db.executescript(project_budget.SCHEMA)
         db.executescript(design.SCHEMA)
         db.executescript(accounts.SCHEMA)
+        db.executescript(settings_views.SCHEMA)
         db.executescript(availability.SCHEMA)
         db.executescript(reviews.SCHEMA)
         db.executescript(locations.SCHEMA)
@@ -123,7 +126,7 @@ def init_db(path):
         db.executescript(delivery.SCHEMA)
     path.chmod(0o600)
 
-class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, LocationViews, ReviewViews, AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
+class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, LocationViews, ReviewViews, AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -193,27 +196,18 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
 
     def page(self, title, body, status=200):
         user = self.user
-        nav = [("/", "◉", "Главная"), ("/catalog", "⌕", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉︎", "Сообщения"), ("/teams", "♧", "Команды"), ("/locations", "◇", "Локации"), ("/inspiration", "✧", "Вдохновение"),
-               ("/favorites", "♡", "Избранное"), ("/profile", "○", "Профиль"), ("/settings", "⚙", "Настройки")] if user else [("/", "◉", "Главная"), ("/login", "○", "Вход")]
-        route=urlsplit(self.path).path
-        if route=="/" and urlsplit(self.path).query and user:
-            route="/catalog"
-        active="/catalog" if route.startswith(("/people","/collections","/saved-searches")) else "/settings" if route.startswith(("/settings","/blocks","/plans")) else "/profile" if route.startswith(("/services","/portfolio")) else "/calendar" if route.startswith("/availability") else "/"+route.split("/")[1]
-        mobile_primary=("/", "/catalog", "/castings", "/dialogs", "/profile", "/login")
-        links = "".join(f'<a href="{href}" title="{esc(label)}" class="{"pilot-nav-active" if href==active else ""}{" pilot-nav-extra" if href not in mobile_primary else ""}"'+(' aria-current="page"' if href==active else '')+f'>{design.nav_icon(href)}{label}</a>' for href,icon,label in nav)
-        quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/settings"' + (' aria-current="page"' if active=="/settings" else '') + '>Настройки</a><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a><a href="/collections">Подборки</a><a href="/locations">Локации</a><a href="/inspiration">Вдохновение</a></nav>' if user else ""
+        route=urlsplit(self.path)
+        active=navigation.active_section(route.path,route.query)
         prefs=design.appearance(self.db,user)
         intro="" if title in ("Главная","Творчество начинается здесь") else f'<section class="intro"><span class="eyebrow">ВКАДРЕ / РАБОЧИЙ ПИЛОТ</span><h1>{esc(title)}</h1></section>'
-        header = self.form("/logout", "", "Выйти") if user else '<a href="/login">Войти</a>'
-        identity = f'<a class="pilot-account" href="/profile">{esc(user["name"])}</a>' if user else ""
-        if user:
-            unread=self.db.execute("SELECT COUNT(*) FROM notifications WHERE recipient=? AND read_at IS NULL",(user["id"],)).fetchone()[0]
-            identity+=f'<a class="pilot-notification-link" href="/notifications" aria-label="Уведомления: {unread}">Уведомления ({unread})</a>' 
+        unread=self.db.execute("SELECT COUNT(*) FROM notifications WHERE recipient=? AND read_at IS NULL",(user["id"],)).fetchone()[0] if user else 0
+        sidebar=navigation.sidebar(user,active)
+        header=navigation.account(user,active,unread,self.form("/logout", "", "Выйти") if user else "")
         self.send_content(status, f'''<!doctype html><html lang="ru" data-palette="{esc(prefs["palette"])}" data-theme="{esc(prefs["theme"])}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 {pwa_support.head()}
 <title>{esc(title)} - ВКадре</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/pilot.css"><link rel="stylesheet" href="/pilot-design.css"></head><body>
-<a class="pilot-skip" href="#main-content">Перейти к содержанию</a><aside><a class="logo" href="/">◉ ВКадре</a><div class="city">Творческое сообщество · 18+</div><div class="nav-title">РАБОЧИЙ ПИЛОТ</div><nav aria-label="Главное меню">{links}</nav><div class="side-note">✧<br>Создавай вместе.<small><a href="/demo/">Открыть исходный локальный демо-сайт</a></small></div></aside>
-<main id="main-content" tabindex="-1"><header><div class="pilot-breadcrumb"><a class="mobile-logo" href="/">ВКадре</a><span>Сообщество / {esc(title)}</span></div><div class="pilot-header">{identity}{header}</div></header>{quick}
+<a class="pilot-skip" href="#main-content">Перейти к содержанию</a>{sidebar}
+<main id="main-content" tabindex="-1"><header><div class="pilot-breadcrumb"><a class="mobile-logo" href="/">ВКадре</a><span>Сообщество / {esc(title)}</span></div><div class="pilot-header">{header}</div></header>
 <div class="pilot-warning">Закрытый тестовый режим. Все даты и часы: МСК (UTC+03). Используй вымышленные профили и условия, не вводи реальные персональные данные. <a href="/demo/">Демоверсия</a></div>
 {intro}
 {body}<footer><span>◉ Хорошие кадры начинаются с хороших знакомств.</span><a href="/app-install">Установить приложение</a></footer></main></body></html>''')
@@ -325,12 +319,7 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
             self.page("Творчество начинается здесь", design.landing_hero(False)+'<div class="pilot-auth" id="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'<a href="/recover">Забыл пароль?</a></section>'+registration+'</div>')
             return
         require_user(self.user)
-        if path=="/settings":
-            self.page("Настройки",
-                '<section class="pilot-panel"><h2>Оформление</h2><p>Выбери цветовую палитру и светлую или темную тему. Настройки сохраняются только для твоего аккаунта.</p>'+self.form("/settings/appearance",design.appearance_fields(self.db,self.user),"Сохранить оформление")+'</section>'
-                '<section class="pilot-panel"><h2>Аккаунт и конфиденциальность</h2><p>Пароль, активные сеансы, код восстановления и выгрузка данных.</p><div class="pilot-profile-actions"><a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a><a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a></div></section>'
-                '<section class="pilot-panel"><h2>Уведомления и подписка</h2><p>Просмотр уведомлений и идея будущих тарифов. Платежи пока не подключены.</p><div class="pilot-profile-actions"><a class="pilot-secondary" href="/notifications">Уведомления</a><a class="pilot-secondary" href="/plans">Идея будущей подписки</a></div></section>'
-                '<section class="pilot-panel"><h2>Профиль и приложение</h2><div class="pilot-profile-actions"><a class="pilot-secondary" href="/profile">Редактировать профиль</a><a class="pilot-secondary" href="/calendar#availability">Моя доступность</a><a class="pilot-secondary" href="/app-install">Установить приложение</a></div></section>')
+        if self.settings_get(path):
             return
         if path=="/plans":
             self.page("Идея будущей подписки",pricing.page())
@@ -426,7 +415,7 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
             meta=f'<p class="pilot-profile-role">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}</p><div class="pilot-profile-tags"><span class="tag">{esc(rate)}</span>'+('<span class="tag">TFP</span>' if p["tfp"] else '')+'</div>'
             hero=f'<section class="pilot-panel pilot-profile-hero">{media}<div class="pilot-profile-copy">{meta}<h2>{esc(p["specialties"] or "Творческая работа")}</h2><p class="pilot-text">{esc(p["bio"] or "Пользователь пока не добавил описание.")}</p><div class="pilot-profile-actions"><a class="primary" href="/people/{p["id"]}/invite">Предложить съемку</a><a class="pilot-secondary" href="/people/{p["id"]}/dialog">Написать</a><a class="pilot-secondary" href="/people/{p["id"]}/collection">В подборку</a></div>'+self.form(f'/people/{p["id"]}/favorite',"","Убрать из избранного" if fav else "В избранное")+'</div></section>'
             safety=f'<section class="pilot-panel pilot-safety"><h2>Безопасность</h2><a class="pilot-secondary" href="/people/{p["id"]}/report">Пожаловаться</a>'+self.form(f'/people/{p["id"]}/block','<label><input type="checkbox" name="confirm" value="1" required> Заблокировать профиль</label>',"Заблокировать")+'</section>'
-            self.page(p["name"],hero+self.professional_show(p)+self.received_reviews(p["id"])+safety)
+            self.page(p["name"],hero+settings_views.public_links(self.db,self.user["id"],p["id"])+self.professional_show(p)+self.received_reviews(p["id"])+safety)
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})/invite", path):
             p=self.db.execute("SELECT id,name,role,city FROM users WHERE id=? AND id!=?",(int(match[1]),self.user["id"])).fetchone()
@@ -526,7 +515,7 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
         self.page(t["title"],f'<div class="pilot-panel"><span class="tag">{esc(reviews.completion_label(self.db,s))}</span><p>{esc(s["organizer_name"])} ↔ {esc(s["recipient_name"])}</p><dl class="pilot-terms">{desc}</dl><div class="pilot-actions">{actions}</div></div>{review_panel}<div class="pilot-panel"><h2>Обсуждение</h2>{bubbles or "<p>Сообщений пока нет.</p>"}{chat}</div><div class="pilot-panel"><h2>История согласования</h2><ol class="pilot-history">{events}</ol></div>')
 
     def post(self,path,f):
-        if self.account_post(path,f):
+        if self.settings_post(path,f) or self.account_post(path,f):
             return
         if path=="/register" and not self.server.registration_open:
             raise Problem(403,"Регистрация закрыта.")

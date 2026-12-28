@@ -282,7 +282,8 @@ async function run(){
   }
   for(const palette of ['sage','sand','slate']) for(const theme of ['light','dark']){
     await b.goto(base);
-    await b.locator('.pilot-mobile-shortcuts').getByRole('link',{name:'Настройки',exact:true}).click();
+    await b.locator('.pilot-account-menu > summary').click();
+    await b.locator('.pilot-account-popover').getByRole('link',{name:'Настройки',exact:true}).click();
     await b.waitForURL('**/settings');
     const appearance=b.locator('form[action="/settings/appearance"]');
     await appearance.locator('[name=palette]').selectOption(palette);
@@ -295,6 +296,27 @@ async function run(){
     assert.ok(await b.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     if(shotDir&&palette==='sage'&&theme==='dark')await b.screenshot({path:path.join(shotDir,'mobile-home-dark.png'),fullPage:true});
   }
+  // Actual desktop navigation opens/closes without hiding the five core routes.
+  await a.goto(base);
+  const sidebar=a.locator('aside.pilot-sidebar');
+  assert.equal(await sidebar.locator('.pilot-main-nav > a').count(),5);
+  assert.equal(await sidebar.locator('a[href="/profile"]').count(),0);
+  assert.equal(await sidebar.locator('a[href="/settings"]').count(),0);
+  await sidebar.locator('[data-sidebar-toggle]').click();
+  assert.equal(await a.locator('html').getAttribute('data-sidebar'),'collapsed');
+  await sidebar.locator('.pilot-more > summary').click();
+  await sidebar.locator('.pilot-more-list a[href="/favorites"]').click();
+  await a.waitForURL('**/favorites');
+  assert.equal(await a.locator('html').getAttribute('data-sidebar'),'collapsed');
+  await sidebar.locator('[data-sidebar-toggle]').click();
+  await a.locator('.pilot-account-menu > summary').click();
+  await a.locator('.pilot-account-popover a[href="/profile"]').click();
+  await a.waitForURL('**/profile');
+  await b.goto(base);
+  await b.locator('.pilot-account-menu > summary').click();
+  assert.ok(await b.locator('.pilot-account-more a[href="/locations"]').isVisible());
+  await b.locator('.pilot-account-more a[href="/locations"]').click();
+  await b.waitForURL('**/locations');
   // Appearance is account-specific; another session does not inherit it.
   await a.goto(base);assert.equal(await a.locator('html').getAttribute('data-theme'),'light');
   await a.keyboard.press('Tab');
