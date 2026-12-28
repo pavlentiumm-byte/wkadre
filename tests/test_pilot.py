@@ -1,5 +1,6 @@
 """Network integration tests for the pilot with separate cookie jars and a temporary SQLite database."""
 import http.cookiejar
+import json
 from datetime import date,timedelta
 import re
 import tempfile
@@ -1237,6 +1238,29 @@ class PilotTests(unittest.TestCase):
         with connect(self.db) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM dialogs").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM dialog_messages").fetchone()[0],2)
+
+    def test_dialog_receipts_are_distinct_from_notifications(self):
+        self.assertEqual(self.a.request("/people/2/dialog",{"body":"First"} )[0],200)
+        self.assertEqual(self.a.request("/dialogs/1/message",{"body":"Second"} )[0],200)
+        state=self.b.request("/communication/inbox-state")[1]
+        self.assertEqual(json.loads(state)["messages"],2)
+        sender_page=self.a.request("/dialogs/1")[1]
+        self.assertIn('aria-label="Отправлено"',sender_page)
+        self.assertNotIn('aria-label="Прочитано"',sender_page)
+        self.assertIn('aria-label="Сообщения: 2 непрочитанных"',self.b.request("/dialogs")[1])
+        self.assertEqual(self.b.request("/notifications/read-all",{})[0],200)
+        self.assertEqual(json.loads(self.b.request("/communication/inbox-state")[1])["messages"],2)
+        self.assertEqual(self.b.request("/dialogs/1/read",{"through":"1"})[0],200)
+        self.assertEqual(json.loads(self.b.request("/communication/inbox-state")[1])["messages"],1)
+        sender_page=self.a.request("/dialogs/1")[1]
+        self.assertIn('aria-label="Прочитано"',sender_page)
+        self.assertIn('aria-label="Отправлено"',sender_page)
+        self.assertEqual(self.b.request("/dialogs/1/read",{"through":"999"})[0],400)
+        self.assertEqual(self.c.request("/dialogs/1/read",{"through":"1"})[0],404)
+        self.assertEqual(self.b.request("/dialogs/1/read",{})[0],200)
+        self.assertEqual(json.loads(self.b.request("/communication/inbox-state")[1])["messages"],0)
+        self.assertIn('class="pilot-messenger pilot-messenger-active"',self.a.request("/dialogs/1")[1])
+        self.assertIn('data-chat-search',self.b.request("/dialogs")[1])
 
     def test_block_report_and_existing_shoot(self):
         self.invite()

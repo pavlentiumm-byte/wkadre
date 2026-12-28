@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS dialogs (
 );
 CREATE TABLE IF NOT EXISTS dialog_messages (
  id INTEGER PRIMARY KEY, dialog_id INTEGER NOT NULL REFERENCES dialogs(id) ON DELETE CASCADE,
- sender INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL, created_at INTEGER NOT NULL
+ sender INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL, created_at INTEGER NOT NULL, read_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS dialog_messages_thread ON dialog_messages(dialog_id,id);
 CREATE TABLE IF NOT EXISTS blocked_users (
@@ -38,6 +38,15 @@ CREATE TABLE IF NOT EXISTS reports (
 CREATE INDEX IF NOT EXISTS report_queue ON reports(status,id);
 """
 REASONS=("Спам", "Оскорбления или преследование", "Поддельный профиль", "Нарушение правил", "Другое")
+
+def migrate(db):
+    if "read_at" not in {r[1] for r in db.execute("PRAGMA table_info(dialog_messages)")}:
+        db.execute("ALTER TABLE dialog_messages ADD COLUMN read_at INTEGER")
+    db.execute("CREATE INDEX IF NOT EXISTS dialog_unread ON dialog_messages(dialog_id,read_at,sender)")
+
+def unread_messages(db,uid):
+    return db.execute("""SELECT COUNT(*) FROM dialog_messages m JOIN dialogs d ON d.id=m.dialog_id
+        WHERE (d.person_a=? OR d.person_b=?) AND m.sender!=? AND m.read_at IS NULL""",(uid,uid,uid)).fetchone()[0]
 
 def blocked(db,a,b):
     if a==b:

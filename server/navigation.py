@@ -22,15 +22,17 @@ def icon(key):
         return '<svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM10 5v14m6-10-3 3 3 3"/></svg>'
     return nav_icon({"/collections":"/favorites","/saved-searches":"/catalog"}.get(key,key))
 
-def link(href,label,active):
+def link(href,label,active,unread=0):
     selected=href==active
-    return f'<a href="{href}" title="{esc(label)}" aria-label="{esc(label)}" class="pilot-nav-link{" pilot-nav-active" if selected else ""}"'+(' aria-current="page"' if selected else '')+f'>{icon(href)}<span class="pilot-nav-label">{esc(label)}</span></a>'
+    aria=label+(f": {unread} непрочитанных" if unread else "")
+    badge=f'<span class="pilot-unread-count" aria-hidden="true">{min(unread,99)}{"+" if unread>99 else ""}</span>' if unread else ""
+    return f'<a href="{href}" title="{esc(aria)}" aria-label="{esc(aria)}" class="pilot-nav-link{" pilot-nav-active" if selected else ""}{" pilot-nav-unread" if unread else ""}"'+(' aria-current="page"' if selected else '')+f'>{icon(href)}<span class="pilot-nav-label">{esc(label)}</span>{badge}</a>'
 
-def sidebar(user, active):
+def sidebar(user, active, unread=0):
     logo='<a class="logo pilot-brand" href="/" aria-label="ВКадре: главная"><span class="pilot-brand-mark" aria-hidden="true">◉</span><span class="pilot-brand-text">ВКадре</span></a>'
     if not user:
         return '<aside class="pilot-sidebar" aria-label="ВКадре">'+logo+'</aside>'
-    primary="".join(link(href,label,active) for href,label in PRIMARY)
+    primary="".join(link(href,label,active,unread if href=="/dialogs" else 0) for href,label in PRIMARY)
     secondary="".join(link(href,label,active) for href,label in SECONDARY)
     return '<aside class="pilot-sidebar" aria-label="Боковая панель"><div class="pilot-sidebar-top">'+logo+'<button type="button" class="pilot-sidebar-toggle" data-sidebar-toggle aria-label="Свернуть меню" aria-pressed="false" title="Свернуть меню" hidden>'+icon("collapse")+'</button></div><nav class="pilot-main-nav" aria-label="Главное меню">'+primary+'<details class="pilot-more'+(' pilot-more-active' if active in dict(SECONDARY) else '')+'"><summary aria-label="Еще" title="Еще">'+icon("more")+'<span class="pilot-nav-label">Еще</span></summary><div class="pilot-more-list">'+secondary+'</div></details></nav><p class="pilot-sidebar-note">Творческое сообщество · 18+</p></aside>'
 

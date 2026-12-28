@@ -301,3 +301,19 @@ Service worker не создает Cache Storage, IndexedDB или офлайн-
 Настройки возвращают архив версий исходного браузерного прототипа, отдельную историю серверного пилота, соцсети (явное согласие, проверка HTTPS и доменов, прекращение отображения после удаления), скачивание обращения в поддержку без отправки, и информацию о приложении. Английский язык работает только в настройках, истории и форме поддержки; остальной интерфейс пока RU. Сессии и личные данные не хранить в офлайн-демонстрации.
 
 Для обновления статической демонстрации используется специальный разработческий скрипт `python3 -m scripts.build_pilot_preview PREVIOUS.html OUTPUT.html --version SHA` (опциональная зависимость `lxml`), который генерирует только вымышленные профили в новой временной базе, отключает серверные формы и использует предыдущий файл исключительно как перечень обозреваемых маршрутов. Флаг `--web` добавляет переход к предыдущему публичному сайту. Не использовать рабочие базы. Полноценная регистрация, отправка и сохранение работают только при локальном запуске пилота.
+
+
+### Messaging and responsive checks
+
+The private local pilot now has a responsive inbox: a two-column conversation list and thread on desktop, separate list and thread with a back control on phones, search and unread filtering. A server-owned per-message read timestamp is migrated into old SQLite databases without inventing historical receipts. Viewing a visible, focused thread sends a CSRF-protected acknowledgement only through the last rendered incoming message. The inbox and counters refresh approximately every 12 seconds while focused. Notification dismissal is distinct from reading a conversation. There is no client-side storage of private messages and no push delivery or public production service.
+
+Reproduce the UI checks with Playwright and a supported Chromium executable:
+
+- `CHROMIUM_PATH=/path/to/chromium node tests/showcase-browser.cjs`
+- `CHROMIUM_PATH=/path/to/chromium node tests/messenger-browser.cjs`
+- `CHROMIUM_PATH=/path/to/chromium node tests/responsive-preview.cjs /path/to/generated-preview.html`
+
+The static public preview uses only generated synthetic read-only screens. Its role/screen testing controls are accessible with `?qa=1`, not shown in the normal interface. The demo remains explicitly labelled as synthetic and non-saving. No external traffic or account data is added.
+
+
+The editorial section uses a curated, dated allowlist in `server/editorial.py` (three original-source items checked 2026-12-28). Expired entries are hidden, including from the static preview. No third-party embeds, tracking scripts, automated scraping, paid promotions or real ads. A scheduled editorial workflow can replace the verified list when publishing on a production server.

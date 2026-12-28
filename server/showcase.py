@@ -149,6 +149,17 @@ def create_showcase(path):
             dialog=db.execute("INSERT INTO dialogs(person_a,person_b,updated_at) VALUES(?,?,?)",(min(photo,model),max(photo,model),now)).lastrowid
             db.executemany("INSERT INTO dialog_messages(dialog_id,sender,body,created_at) VALUES(?,?,?,?)",[(dialog,photo,"Демо · Привет! Посмотри условия творческой съемки.",now),(dialog,model,"Демо · Хорошо, сверю образ и время.",now)])
             com.notify(db,photo,model,"dialog_message","Демо · Новое сообщение",f"/dialogs/{dialog}",now)
+            db.execute("UPDATE dialog_messages SET read_at=? WHERE dialog_id=? AND sender=?",(now,dialog,photo))
+            for left,right,body,offset in [
+                (makeup,photo,"Демо · Отправлю палитру макияжа к вечеру.",3600),
+                (brand,photo,"Демо · Обсудим концепцию кампании и даты?",86400),
+                (model,makeup,"Демо · Согласуем макияж и прическу.",1800),
+                (brand,model,"Демо · Благодарим за отклик на съемку.",7200),
+            ]:
+                at=now-offset
+                did=db.execute("INSERT INTO dialogs(person_a,person_b,updated_at) VALUES(?,?,?)",(min(left,right),max(left,right),at)).lastrowid
+                db.execute("INSERT INTO dialog_messages(dialog_id,sender,body,created_at) VALUES(?,?,?,?)",(did,left,body,at))
+                com.notify(db,right,left,"dialog_message","Демо · Новое сообщение",f"/dialogs/{did}",at)
             loc=db.execute("SELECT id FROM locations WHERE owner=?",(studio,)).fetchone()[0]
             db.execute("INSERT INTO location_favorites(user_id,location_id) VALUES(?,?)",(photo,loc))
             if db.execute("PRAGMA foreign_key_check").fetchone():

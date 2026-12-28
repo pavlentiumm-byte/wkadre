@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="360" viewBox="0 0 720 360" fill="none" stroke="#000" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+<!-- Abstract movement, viewfinder geometry and tools of a studio, original line artwork. -->
+<g transform="translate(475 48) rotate(-12)">
+ <path d="M-20 1h-23v24m159-24h23v24m0 79v24h-23m-136 0h-23v-24"/>
+ <rect x="-7" y="24" width="110" height="77" rx="14"/>
+ <path d="M10 24l9-15h28l9 15M81 36h12"/>
+ <circle cx="48" cy="63" r="27"/><circle cx="48" cy="63" r="18"/><path d="M48 36l19 11 8 16-8 17-19 10-19-10-8-17 8-16z"/>
+ <path d="M48 45v18l16 9m-32 0 16-9"/>
+</g>
+<g transform="translate(580 180) rotate(24)"><path d="M0 0c-13 22-18 29-19 41 0 10 8 18 19 18s19-8 19-18C18 27 9 10 0 0zM-12 57l3 25 6 67a4 4 0 0 0 6 0l6-67 3-25M-11 68h22M-9 82h18"/><path d="M-7 12c-6 13-7 20-7 30m14-25c-2 15-2 23 0 30M8 16c5 12 7 20 7 26"/></g>
+<g transform="translate(245 18)"><path d="M48 15c38-21 77 17 70 51-4 18-21 28-35 42-11 12-10 29-7 47 5 31 25 51 24 83-1 35-31 63-72 83"/><path d="M53 22c-30 3-63 25-63 59 0 33 32 51 44 72 8 14 6 27-7 50-16 29-43 50-57 73"/><path d="M54 94c-2 15-7 30-19 38m45-1c14 34 29 44 54 48 22 4 57-11 72-31m-173-14c-18 23-38 34-60 39-27 6-50 2-79 20"/><path d="M-13 75c11-15 30-19 39-19m20 11c11-11 27-11 36-8"/></g>
+<path d="M35 42h40M35 42v40M35 319v-40M35 319h40m622-277h-40m40 0v40m0 237v-40m0 40h-40" opacity=".8"/>
+<path d="M140 230c25 15 44 32 51 61m-61-72c16-3 29-11 35-22m270 43c12 30 39 48 66 44m-58-57c27 11 44 21 55 38" opacity=".6"/>
+<g opacity=".6"><circle cx="665" cy="145" r="2"/><circle cx="174" cy="85" r="2"/><circle cx="442" cy="320" r="2"/><path d="M660 145h10m-5-5v10M170 85h8m-4-4v8"/></g>
+</svg>

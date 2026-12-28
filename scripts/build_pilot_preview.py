@@ -35,6 +35,9 @@ def render(client,role,route,allowed,images,english=False):
     dom=lx.fromstring(source)
     title=dom.xpath('//title/text()')[0].removesuffix(' - ВКадре')
     body=dom.xpath('//body')[0]
+    for warning in body.xpath('.//*[@class="pilot-warning"]'):
+        warning.text="Тестовый просмотр · Вымышленные данные · Изменения не сохраняются"
+
     available={canonical(r):r for r in allowed}
     for e in body.xpath('.//script|.//iframe|.//object|.//embed|.//link|.//meta|.//style|.//base'):
         e.drop_tree()
@@ -47,6 +50,10 @@ def render(client,role,route,allowed,images,english=False):
         target=u.path+('?' + u.query if u.query else '')
         if english and target in ("/settings","/settings/history"):
             target+="?preview_lang=en"
+        # Exact editorial allowlist. No embeds, fetches or affiliate links.
+        from server.editorial import PUBLIC_LINKS
+        if e.get('href') in PUBLIC_LINKS:
+            e.set('rel','noopener noreferrer');e.set('target','_blank');continue
         if u.scheme+'://'+u.netloc==client.base and canonical(target) in available:
             e.set('href',href_for(role,available[canonical(target)],u.fragment))
         else:
@@ -78,6 +85,7 @@ def render(client,role,route,allowed,images,english=False):
     for field in body.xpath('.//input|.//select|.//textarea|.//button'):
         if 'data-sidebar-toggle' in field.attrib:
             field.attrib.pop('hidden',None);field.attrib.pop('disabled',None)
+        elif 'data-chat-search' in field.attrib or 'data-unread-filter' in field.attrib:field.attrib.pop('disabled',None)
         elif not field.xpath('ancestor::*[@data-preview-form="appearance" or @data-preview-form="language"]'):field.set('disabled','disabled')
     markup=''.join(lx.tostring(x,encoding='unicode',method='html') for x in body)
     assert '<form' not in markup and 'name="csrf"' not in markup and 'type="password"' not in markup
@@ -99,6 +107,7 @@ PREVIEW_CSS="""
 .pv-controls button{white-space:nowrap;min-height:44px}
 .pv-count{font-size:10px;color:var(--muted);display:block;margin:10px 0}
 .pv-back{font-size:12px;display:inline-flex;min-height:44px;align-items:center}
+#preview-controls[hidden]{display:none}
 body>main [disabled]{opacity:.64;cursor:not-allowed}
 body a[aria-disabled=true]{opacity:.52;cursor:default;text-decoration:none}
 @media(min-width:801px){:root[data-sidebar=collapsed] #preview-controls{margin-left:75px}}
@@ -112,6 +121,7 @@ const data=JSON.parse(document.getElementById('pv-data').textContent);
 const roleSelect=document.getElementById('pv-role'),pageSelect=document.getElementById('pv-page');
 const palette=document.getElementById('pv-palette'),theme=document.getElementById('pv-theme');
 const details=document.getElementById('pv-settings'),counter=document.getElementById('pv-counter');
+if(!new URLSearchParams(location.search).has('qa'))document.getElementById('preview-controls').hidden=true;
 const title=document.getElementById('pv-settings-label');
 let shown=[],activeRole='photo',activePage='/',collapsed=false;
 const language={};
@@ -148,18 +158,30 @@ function render(){
  const pages=data.roles[role].pages;
  for(const [path,p] of Object.entries(pages))add(pageSelect,path,p.label);
  pageSelect.value=route;counter.textContent=total+' экранов · сборка '+data.version;
- title.textContent='Демо: '+data.roles[role].label;
+ title.textContent='Тестовый профиль: '+data.roles[role].label;
  for(const el of shown)el.remove();shown=[];
  const template=document.createElement('template');template.innerHTML=pages[route].html;
  for(const img of template.content.querySelectorAll('img[data-preview-image]')){const src=data.images[img.dataset.previewImage];if(src)img.src=src}
  for(const el of [...template.content.children]){shown.push(el);document.body.append(el)}
- document.title=pages[route].title+' · демоверсия';
+ document.title=pages[route].title+' · ВКадре';
  const toggle=document.querySelector('[data-sidebar-toggle]');
  if(toggle)toggle.addEventListener('click',()=>{collapsed=!collapsed;setSidebar()});setSidebar();
  const form=document.querySelector('[data-preview-form="appearance"]');
  if(form)form.querySelector('button').addEventListener('click',()=>{const p=form.querySelector('[name=palette]').value,t=form.querySelector('[name=theme]').value;document.documentElement.dataset.palette=p;document.documentElement.dataset.theme=t;palette.value=p;refreshTheme()});
  const lng=document.querySelector('[data-preview-form="language"]');
- if(lng)lng.querySelector('button').addEventListener('click',()=>{const v=lng.querySelector('[name=language]').value;language[role]=v;location.hash=url(role,v==='en'?'/settings?preview_lang=en':'/settings')});
+ if(lng)lng.querySelector('button').addEventListener('click',()=>{const v=lng.querySelector('[name=language]:checked')?.value||lng.querySelector('select[name=language]')?.value||'ru';language[role]=v;location.hash=url(role,v==='en'?'/settings?preview_lang=en':'/settings')});
+ const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ for(const item of document.querySelectorAll('[data-editorial-until]'))if(item.dataset.editorialUntil<date)item.remove();
+ const editorial=document.querySelector('.pilot-editorial-list');
+ if(editorial&&!editorial.children.length){const empty=document.createElement('p');empty.className='pilot-home-empty';empty.textContent='Новых проверенных материалов пока нет.';editorial.append(empty)}
+ const chatTools=document.querySelector('[data-chat-tools]');
+ if(chatTools){
+   chatTools.hidden=false;
+   const q=chatTools.querySelector('[data-chat-search]'),b=chatTools.querySelector('[data-unread-filter]');
+   const filter=()=>{let n=0;const rows=[...document.querySelectorAll('.pilot-dialog-row')];for(const row of rows){row.hidden=!(row.querySelector('strong').textContent.toLowerCase().includes(q.value.trim().toLowerCase())&&(b.getAttribute('aria-pressed')!=='true'||row.classList.contains('pilot-dialog-unread')));if(!row.hidden)n++}document.querySelector('[data-no-dialogs]').hidden=n>0||rows.length===0};
+   q.addEventListener('input',filter);b.addEventListener('click',()=>{b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));filter()});
+ }
+ const chatLog=document.querySelector('[data-chat-log]');if(chatLog)chatLog.scrollTop=chatLog.scrollHeight;
  refreshTheme();
  requestAnimationFrame(()=>{if(anchor)document.getElementById(anchor)?.scrollIntoView();else window.scrollTo(0,0)});
 }
@@ -195,9 +217,11 @@ def main():
                 status,home=client.request('/');assert status==200
                 anchors=lx.fromstring(home).xpath('//main//a[@href]')
                 known={canonical(r) for r in routes}
+                status,inbox=client.request('/dialogs');assert status==200
+                anchors+=lx.fromstring(inbox).xpath('//a[starts-with(@href,"/dialogs/")]')
                 for a in anchors:
                     h=a.get('href')
-                    if h.startswith(('/catalog?','/castings?')) and canonical(h) not in known:
+                    if h.startswith(('/catalog?','/castings?','/dialogs/')) and canonical(h) not in known:
                         routes.append(h);known.add(canonical(h))
                 allowed=routes+list(EN);pages={}
                 for route in routes:
@@ -211,14 +235,17 @@ def main():
                 print(role,len(pages))
         finally:
             server.shutdown();server.server_close();thread.join()
-    css="\n".join((ROOT/p).read_text() for p in ("styles.css","server/pilot.css","server/pilot-design.css"))+PREVIEW_CSS
+    css="\n".join((ROOT/p).read_text() for p in ("styles.css","server/pilot.css","server/pilot-design.css","server/pilot-polish.css"))+PREVIEW_CSS
+    for asset in ("pilot-contours.svg","pilot-chat-contours.svg"):
+        encoded=base64.b64encode((ROOT/"server"/asset).read_bytes()).decode()
+        css=css.replace("/"+asset,"data:image/svg+xml;base64,"+encoded)
     data=json.dumps(result,ensure_ascii=False,separators=(',',':')).replace('<','\\u003c')
-    back='<a class="pv-back" href="../">Предыдущая версия сайта</a>' if args.web else ''
+    back=''
     html='''<!doctype html><html lang="ru" data-palette="sage" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'">
-<title>ВКадре · демоверсия</title><style>'''+css+'''</style></head><body>
+<title>ВКадре</title><style>'''+css+'''</style></head><body>
 <div id="preview-controls" role="region" aria-label="Управление демоверсией">
-<div class="pv-bar"><span class="pv-badge">ВКАДРЕ / ДЕМОВЕРСИЯ</span><p class="pv-status">Вымышленные данные. Без регистрации и сохранения.</p></div>
+<div class="pv-bar"><span class="pv-badge">ВКАДРЕ / ПРОВЕРКА ИНТЕРФЕЙСА</span><p class="pv-status">Вымышленные данные. Без регистрации и сохранения.</p></div>
 <details id="pv-settings"><summary><span id="pv-settings-label">Режим просмотра</span></summary>
 <div class="pv-controls"><label>Роль<select id="pv-role" aria-label="Роль"></select></label><label>Экран<select id="pv-page" aria-label="Экран"></select></label><label>Палитра<select id="pv-palette" aria-label="Палитра"><option value="sage">Шалфей</option><option value="sand">Песок</option><option value="slate">Сланец</option></select></label><button id="pv-theme" class="pilot-secondary" type="button">Темная тема</button></div><p class="pv-count" id="pv-counter"></p>'''+back+'''</details>
 </div><noscript>Для навигации по демонстрации нужен JavaScript.</noscript>

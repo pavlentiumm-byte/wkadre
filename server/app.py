@@ -112,6 +112,7 @@ def init_db(path):
         db.executescript(castings.SCHEMA)
         castings.migrate(db)
         db.executescript(com.SCHEMA)
+        com.migrate(db)
         db.executescript(teams.SCHEMA)
         project_plan.migrate(db)
         db.executescript(project_budget.SCHEMA)
@@ -199,16 +200,16 @@ class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, Inspira
         route=urlsplit(self.path)
         active=navigation.active_section(route.path,route.query)
         prefs=design.appearance(self.db,user)
-        intro="" if title in ("Главная","Творчество начинается здесь") else f'<section class="intro"><span class="eyebrow">ВКАДРЕ / РАБОЧИЙ ПИЛОТ</span><h1>{esc(title)}</h1></section>'
+        intro="" if title in ("Главная","Творчество начинается здесь") or route.path.startswith("/dialogs/") else f'<section class="intro"><span class="eyebrow">ВКАДРЕ</span><h1>{esc(title)}</h1></section>'
         unread=self.db.execute("SELECT COUNT(*) FROM notifications WHERE recipient=? AND read_at IS NULL",(user["id"],)).fetchone()[0] if user else 0
-        sidebar=navigation.sidebar(user,active)
+        sidebar=navigation.sidebar(user,active,com.unread_messages(self.db,user["id"]) if user else 0)
         header=navigation.account(user,active,unread,self.form("/logout", "", "Выйти") if user else "")
         self.send_content(status, f'''<!doctype html><html lang="ru" data-palette="{esc(prefs["palette"])}" data-theme="{esc(prefs["theme"])}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 {pwa_support.head()}
-<title>{esc(title)} - ВКадре</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/pilot.css"><link rel="stylesheet" href="/pilot-design.css"></head><body>
+<title>{esc(title)} - ВКадре</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/pilot.css"><link rel="stylesheet" href="/pilot-design.css"><link rel="stylesheet" href="/pilot-polish.css"></head><body>
 <a class="pilot-skip" href="#main-content">Перейти к содержанию</a>{sidebar}
 <main id="main-content" tabindex="-1"><header><div class="pilot-breadcrumb"><a class="mobile-logo" href="/">ВКадре</a><span>Сообщество / {esc(title)}</span></div><div class="pilot-header">{header}</div></header>
-<div class="pilot-warning">Закрытый тестовый режим. Все даты и часы: МСК (UTC+03). Используй вымышленные профили и условия, не вводи реальные персональные данные. <a href="/demo/">Демоверсия</a></div>
+<div class="pilot-warning">Тестовый режим · Вымышленные данные · МСК (UTC+03)</div>
 {intro}
 {body}<footer><span>◉ Хорошие кадры начинаются с хороших знакомств.</span><a href="/app-install">Установить приложение</a></footer></main></body></html>''')
 
@@ -217,7 +218,10 @@ class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, Inspira
             name,mime=pwa_support.ASSETS[path]
             self.send_content(200,(pwa_support.ROOT/name).read_bytes(),mime)
             return True
-        if path in ("/styles.css", "/pilot.css","/pilot-design.css"):
+        if path in ("/pilot-contours.svg","/pilot-chat-contours.svg"):
+            self.send_content(200,(ROOT/"server"/path[1:]).read_bytes(),"image/svg+xml")
+            return True
+        if path in ("/styles.css", "/pilot.css","/pilot-design.css","/pilot-polish.css"):
             target = ROOT / (("server/"+path[1:]) if path != "/styles.css" else "styles.css")
         elif path == "/demo/":
             target = ROOT / "index.html"

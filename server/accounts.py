@@ -60,7 +60,7 @@ def own_export(db,uid):
         "language":rows("SELECT language FROM language_preferences WHERE user_id=?"),
         "social_links":rows("SELECT network,url FROM social_links WHERE user_id=?"),
         "my_shoot_messages":rows("SELECT shoot_id,body,at FROM messages WHERE sender=?"),
-        "my_dialog_messages":rows("SELECT dialog_id,body,created_at FROM dialog_messages WHERE sender=?"),
+        "my_dialog_messages":rows("SELECT dialog_id,body,created_at,read_at FROM dialog_messages WHERE sender=?"),
         "my_team_budgets":rows("SELECT b.team_id,b.category,b.title,b.quantity100,b.unit,b.price_cents,b.actual_cents,b.revision FROM project_budget_items b JOIN teams t ON t.id=b.team_id WHERE t.owner=?"),
         "my_team_messages":rows("SELECT team_id,body,created_at FROM team_messages WHERE author=?"),
         "my_casting_applications":rows("SELECT casting_id,role,note,status,created_at FROM casting_applications WHERE applicant=?"),

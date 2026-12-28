@@ -3,7 +3,7 @@ from __future__ import annotations
 from server.pilot_clock import pilot_now
 import json
 from urllib.parse import urlencode
-from server import communication as com, castings, reviews, profiles, delivery, project_plan, availability
+from server import communication as com, castings, reviews, profiles, delivery, project_plan, availability, editorial
 from server.common import Problem, esc, select, FORMATS
 
 SCHEMA = """
@@ -63,13 +63,12 @@ def role_links(user):
 def landing_hero(authenticated,user=None):
     if authenticated and user:
         primary,destination,secondary,other,description=role_links(user)
-        actions=f'<a class="pilot-hero-button" href="{esc(destination)}">{esc(primary)}</a><a class="pilot-hero-secondary" href="{esc(other)}">{esc(secondary)}</a>'
-        kicker="ВКАДРЕ / "+user["role"].upper()
+        return f'<section class="pilot-hero pilot-home-hero"><div><span class="pilot-hero-kicker">ВКАДРЕ / {esc(user["role"].upper())}</span><h1>Твои люди.<br> Твои съемки.</h1><p>{esc(description)}</p><div class="pilot-hero-actions"><a class="pilot-hero-button" href="{esc(destination)}">{esc(primary)}</a></div></div></section>'
     else:
-        actions='<a class="pilot-hero-button" href="#pilot-auth">Создать аккаунт</a><a class="pilot-hero-secondary" href="/demo/">Посмотреть демоверсию</a>'
+        actions='<a class="pilot-hero-button" href="#pilot-auth">Создать аккаунт</a>'
         description="Найди специалиста, собери команду и преврати идею в съемку."
         kicker="ВКАДРЕ / ТВОРЧЕСКОЕ СООБЩЕСТВО"
-    return f'''<section class="pilot-hero"><div><span class="pilot-hero-kicker">{esc(kicker)}</span><h1>Твои люди.<br>Твои съемки.</h1><p>{esc(description)}</p><div class="pilot-hero-actions">{actions}</div></div><div class="pilot-hero-images" aria-hidden="true"><img src="/demo/assets/demo/team-1.jpg" alt="" width="240" height="300"><img src="/demo/assets/demo/team-2.jpg" alt="" width="240" height="300"><span>Демоиллюстрации для оформления</span></div></section>'''
+    return f'''<section class="pilot-hero"><div><span class="pilot-hero-kicker">{esc(kicker)}</span><h1>Твои люди.<br> Твои съемки.</h1><p>{esc(description)}</p><div class="pilot-hero-actions">{actions}</div></div><div class="pilot-hero-images" aria-hidden="true"><img src="/demo/assets/demo/team-1.jpg" alt="" width="240" height="300"><img src="/demo/assets/demo/team-2.jpg" alt="" width="240" height="300"><span>Демоиллюстрации для оформления</span></div></section>'''
 
 def profile_checklist(db,user):
     uid=user["id"]
@@ -146,9 +145,13 @@ class DesignViews:
     def dashboard(self):
         uid=self.user["id"]
         role=self.user["role"]
-        links='<div class="pilot-shortcuts"><a href="/shoots">◇ Мои съемки</a><a href="/calendar">▦ Календарь</a><a href="/teams">♧ Команды</a><a href="/favorites">♡ Избранное</a><a href="/catalog?sort=recommended">Подобрать команду</a><a href="/locations">Студии и локации</a><a href="/inspiration">Вдохновение</a></div>'
-        actions=''.join(f'<article class="pilot-summary-card"><span class="tag">{esc(kind)}</span><h3>{esc(title)}</h3><a class="pilot-secondary" href="{esc(path)}">{esc(cta)}</a></article>' for kind,title,cta,path in next_actions(self.db,self.user))
-        attention='<section class="pilot-dashboard-section"><div class="pilot-section-heading"><h2>Требует внимания</h2><a href="/notifications">Уведомления</a></div><div class="pilot-summary-grid">'+(actions or '<article class="pilot-summary-card"><h3>Нет задач, требующих ответа</h3><p>Новые приглашения, отклики и запросы на подтверждение появятся здесь.</p></article>')+'</div></section>'
+        pending=next_actions(self.db,self.user)
+        action_rows=[f'<a class="pilot-home-row" href="{esc(path)}"><div><span class="pilot-home-meta">{esc(kind)}</span><strong>{esc(title)}</strong></div><span class="pilot-home-arrow" aria-label="{esc(cta)}">→</span></a>' for kind,title,cta,path in pending]
+        actions="".join(action_rows[:2])
+        if len(action_rows)>2:actions+='<details class="pilot-home-extra"><summary>Еще задачи: '+str(len(action_rows)-2)+'</summary>'+"".join(action_rows[2:])+"</details>"
+        unread=self.db.execute("SELECT COUNT(*) FROM notifications WHERE recipient=? AND read_at IS NULL",(uid,)).fetchone()[0]
+        badge=f' · {unread}' if unread else ""
+        attention='<section class="pilot-dashboard-section pilot-home-section"><div class="pilot-section-heading"><h2>Требует внимания</h2><a href="/notifications">Уведомления'+badge+'</a></div><div class="pilot-home-list">'+(actions or '<p class="pilot-home-empty"><span aria-hidden="true">✓</span> Нет задач, требующих ответа.</p>')+'</div></section>'
         active_cards=[]
         if role in ("Бренд","Агентство"):
             title="Мои кастинги"
@@ -161,7 +164,7 @@ class DesignViews:
         else:
             title="Подходящие кастинги"
             cast_href="/castings?"+urlencode({"role":role,**({"city":self.user["city"]} if self.user["city"].strip() else {})})
-            for c,t in relevant_castings(self.db,self.user):
+            for c,t in relevant_castings(self.db,self.user)[:2]:
                 active_cards.append(f'<article class="pilot-summary-card"><span class="tag">{esc(role)} · {esc(FORMATS[t["format"]])}</span><h3>{esc(t["title"])}</h3><p>{esc(t["city"])} · {esc(t["date"])} · до {esc(c["deadline"])}</p><a class="pilot-secondary" href="/castings/{c["id"]}">Подробнее</a></article>')
             empty='<article class="pilot-summary-card"><h3>Пока нет подходящих кастингов</h3><p>По твоей профессии и городу либо с уже поданным откликом. Можно просмотреть остальные объявления.</p><a class="pilot-secondary" href="/castings">Все кастинги</a></article>'
         upcoming=[]
@@ -171,11 +174,17 @@ class DesignViews:
                 upcoming.append((t["date"],t["time"],row["id"],t))
         upcoming.sort(key=lambda i:(i[0],i[1],i[2]))
         shoots=''.join(f'<article class="pilot-summary-card"><span class="tag">Подтверждена</span><h3>{esc(t["title"])}</h3><p>{esc(d)} · {esc(tm)} · {esc(t["city"])}</p><a class="pilot-secondary" href="/shoots/{sid}">Открыть съемку</a></article>' for d,tm,sid,t in upcoming[:2])
-        notifications=self.db.execute("SELECT label,path FROM notifications WHERE recipient=? AND read_at IS NULL ORDER BY id DESC LIMIT 2",(uid,)).fetchall()
-        activity='<section class="pilot-dashboard-section"><div class="pilot-section-heading"><h2>Новое для тебя</h2><a href="/notifications">Все уведомления</a></div><div class="pilot-summary-grid">'+''.join(f'<article class="pilot-summary-card"><p>{esc(n["label"])}</p><a class="pilot-secondary" href="{esc(n["path"])}">Открыть</a></article>' for n in notifications)+'</div></section>' if notifications else ""
         cast_content="".join(active_cards) or empty
-        shoot_content=shoots or '<article class="pilot-summary-card"><h3>Нет предстоящих съемок</h3><p>Предложение можно отправить прямо из профиля другого специалиста.</p><a class="pilot-secondary" href="/catalog">Открыть каталог</a></article>'
-        self.page("Главная",landing_hero(True,self.user)+attention+'<section class="pilot-dashboard-section"><div class="pilot-section-heading"><h2>'+esc(title)+'</h2><a href="'+esc(cast_href)+'">Смотреть все</a></div><div class="pilot-summary-grid">'+cast_content+'</div></section><section class="pilot-dashboard-section"><div class="pilot-section-heading"><h2>Ближайшие съемки</h2><a href="/calendar">Календарь</a></div><div class="pilot-summary-grid">'+shoot_content+'</div></section>'+profile_checklist(self.db,self.user)+links+activity)
+        shoot_content=shoots or '<p class="pilot-home-empty">Ближайших съемок пока нет.</p>'
+        _,_,secondary,other,_=role_links(self.user)
+        destinations=[("/shoots","Мои съемки"),("/teams","Команды"),("/favorites","Избранное"),("/locations","Студии и локации"),("/inspiration","Вдохновение"),("/catalog?sort=recommended","Подобрать команду"),(other,secondary)]
+        seen=set(); quick=[]
+        for path,label in destinations:
+            if path in seen: continue
+            seen.add(path);quick.append(f'<a href="{esc(path)}">{esc(label)}</a>')
+        planning='<div class="pilot-home-planning"><div class="pilot-home-subhead"><h3>Мой рабочий день</h3><a href="/calendar">Календарь</a></div><div class="pilot-summary-grid pilot-home-upcoming">'+shoot_content+'</div><a class="pilot-home-row pilot-home-check" href="/profile"><div><strong>Подготовь профиль</strong><span class="pilot-home-meta">Портфолио, доступность и условия работы</span></div><span class="pilot-home-arrow" aria-hidden="true">→</span></a><details class="pilot-home-more"><summary>Другие разделы</summary><div>'+''.join(quick)+'</div></details></div>'
+        attention=attention.removesuffix("</section>")+planning+"</section>"
+        self.page("Главная",'<div class="pilot-home">'+landing_hero(True,self.user)+'<div class="pilot-home-overview">'+attention+editorial.section()+'</div><section class="pilot-dashboard-section pilot-home-section"><div class="pilot-section-heading"><h2>'+esc(title)+'</h2><a href="'+esc(cast_href)+'">Смотреть все</a></div><div class="pilot-summary-grid">'+cast_content+'</div></section></div>')
 
     def design_post(self,path,f):
         if path!="/settings/appearance":
