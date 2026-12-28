@@ -11,6 +11,25 @@ const path=require('node:path');
   await p.goto(pathToFileURL(path.resolve(process.argv[2])).href);
   assert.deepEqual(await p.locator('.pilot-main-nav>a>.pilot-nav-label').allTextContents(),['Каталог','Сообщения','Мои съемки','Кастинги']);
   assert.equal(await p.locator('#preview-controls').isVisible(),false);
+  const unread=p.locator('.pilot-main-nav>a .pilot-unread-count');
+  assert.ok(await unread.count(),'preview has unread messages');
+  for(const width of [801,1024,1366,1440]){
+   await p.setViewportSize({width,height:850});
+   for(const count of ['1','12','99+']){
+    await unread.evaluate((el,n)=>el.textContent=n,count);
+    assert.ok(await unread.evaluate(el=>{const b=el.getBoundingClientRect(),a=el.parentElement.getBoundingClientRect(),t=el.previousElementSibling.getBoundingClientRect();return Math.abs(b.y+b.height/2-a.y-a.height/2)<=1&&b.x>=t.right&&b.right<=a.right;}),'expanded centered and fits '+width+' '+count);
+   }
+  }
+  for(const width of [320,390,561,768]){
+   await p.setViewportSize({width,height:850});
+   assert.equal(await unread.evaluate(el=>getComputedStyle(el).position),'absolute','compact badge '+width);
+  }
+  await p.setViewportSize({width:1366,height:850});
+  await p.locator('[data-sidebar-toggle]').click();
+  assert.equal(await unread.evaluate(el=>getComputedStyle(el).position),'absolute','collapsed badge');
+  await p.locator('[data-sidebar-toggle]').click();
+  await unread.evaluate(el=>el.textContent='3');
+
   assert.equal(await p.locator('main .pilot-home').getByText('Требует внимания',{exact:true}).count(),0);
   const bell=p.locator('.pilot-notification-menu>summary');
   const more=p.locator('.pilot-more>summary');

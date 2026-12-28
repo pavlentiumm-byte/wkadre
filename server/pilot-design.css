@@ -201,6 +201,11 @@ body>aside.pilot-sidebar>.pilot-main-nav>a>.pilot-nav-label{white-space:nowrap}
 .pilot-more-list .pilot-nav-label{white-space:normal}
 .pilot-nav-link{min-width:0;position:relative}
 .pilot-main-nav>a .pilot-unread-count{position:absolute;top:3px;right:3px;width:auto;min-width:17px;padding:2px 4px;line-height:1.1;font-size:10px;font-weight:650;text-align:center;border-radius:20px;background:var(--accent);color:var(--button-ink)}
+/* Expanded desktop: keep the unread count aligned with the label, not floating above it.
+   Icon-only and bottom navigation retain a corner badge to avoid covering the icon. */
+@media(min-width:801px){
+ :root:not([data-sidebar="collapsed"]) body>aside.pilot-sidebar>.pilot-main-nav>a>.pilot-unread-count{position:static;flex:0 0 auto;align-self:center;margin-left:auto;min-width:20px;padding:3px 5px}
+}
 .pilot-nav-unread{font-weight:650!important}
 .pilot-more{position:relative;min-width:0}
 .pilot-more summary,.pilot-account-menu>summary{list-style:none;cursor:pointer}
