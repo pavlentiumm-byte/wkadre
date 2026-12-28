@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 import json
 from urllib.parse import urlencode
-from server import communication as com, castings, reviews, profiles
+from server import communication as com, castings, reviews, profiles, delivery
 from server.common import Problem, esc, select, FORMATS
 
 SCHEMA = """
@@ -96,6 +96,7 @@ def next_actions(db,user):
     # Pending incoming invitations are already the caller's own agreement.
     for s in db.execute("SELECT id,terms FROM shoots WHERE recipient=? AND status='pending' ORDER BY updated_at DESC,id DESC LIMIT 10",(uid,)):
         result.append(("Входящее предложение",json.loads(s["terms"])["title"],"Посмотреть условия",f'/shoots/{s["id"]}'))
+    result.extend(delivery.pending_actions(db,uid))
     # Existing shared shoots: recipient confirms conclusion, then each participant can review.
     for s in db.execute("SELECT * FROM shoots WHERE (organizer=? OR recipient=?) AND status='completed' ORDER BY updated_at DESC,id DESC",(uid,uid)):
         peer=s["organizer"] if s["recipient"]==uid else s["recipient"]

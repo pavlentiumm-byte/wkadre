@@ -20,7 +20,8 @@ from server.availability import AvailabilityViews
 from server.reviews import ReviewViews
 from server.locations import LocationViews
 from server.inspiration import InspirationViews
-from server import briefs, pwa_support, discovery_views
+from server import briefs, pwa_support, discovery_views, delivery
+from server.delivery import DeliveryViews
 from server.discovery_views import DiscoveryViews
 from server.common import normalize_terms, Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
@@ -113,9 +114,10 @@ def init_db(path):
         db.executescript(locations.SCHEMA)
         db.executescript(inspiration.SCHEMA)
         db.executescript(discovery_views.SCHEMA)
+        db.executescript(delivery.SCHEMA)
     path.chmod(0o600)
 
-class Handler(DiscoveryViews, InspirationViews, LocationViews, ReviewViews, AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
+class Handler(DeliveryViews, DiscoveryViews, InspirationViews, LocationViews, ReviewViews, AvailabilityViews, AccountViews, ProfileViews, CastingViews, CommunicationViews, TeamViews, DesignViews, BaseHTTPRequestHandler):
     server_version = "WKadrePilot"
     def log_message(self, fmt, *args):
         # Do not log account names, requests, or user content.
@@ -305,7 +307,7 @@ class Handler(DiscoveryViews, InspirationViews, LocationViews, ReviewViews, Avai
             self.page("Творчество начинается здесь", design.landing_hero(False)+'<div class="pilot-auth" id="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'<a href="/recover">Забыл пароль?</a></section>'+registration+'</div>')
             return
         require_user(self.user)
-        if self.discovery_get(path) or self.inspiration_get(path,query) or self.location_get(path,query) or self.review_get(path) or self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
+        if self.delivery_get(path) or self.discovery_get(path) or self.inspiration_get(path,query) or self.location_get(path,query) or self.review_get(path) or self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
             return
         if path=="/" and not query:
             self.dashboard()
@@ -430,7 +432,7 @@ class Handler(DiscoveryViews, InspirationViews, LocationViews, ReviewViews, Avai
                 t=json.loads(row["terms"])
                 warning='<p class="pilot-conflict">Есть пересечение в твоем календаре</p>' if row["status"] in ("pending","confirmed") and availability.conflict(self.db,self.user["id"],t,row["id"]) else ""
                 cards.append(f'<article class="pilot-panel"><span class="tag">{esc(reviews.completion_label(self.db,row))}</span><h2><a href="/shoots/{row["id"]}">{esc(t["title"])}</a></h2><p>{esc(t["date"])} · {esc(t["time"])} · {esc(t["city"])}</p><p>{esc(row["organizer_name"])} ↔ {esc(row["recipient_name"])}</p>{warning}<a class="pilot-secondary" href="/shoots/{row["id"]}">Открыть карточку</a></article>')
-            availability_panel=self.availability_panel() if path=="/calendar" else ""
+            availability_panel=(delivery.calendar_panel(self.db,self.user["id"])+self.availability_panel()) if path=="/calendar" else ""
             self.page("Календарь съемок" if path=="/calendar" else "Мои съемки",('<p><a class="primary" href="#availability">Указать свободные часы</a></p>' if path=="/calendar" else "")+'<p class="pilot-muted">Карточки хранятся на сервере. Обнови страницу, чтобы увидеть изменения другого участника.</p><div class="pilot-list">'+("".join(cards) or '<p class="empty">Пока нет съемок.</p>')+'</div>'+availability_panel)
             return
         if match:=re.fullmatch(r"/shoots/([0-9]{1,18})(/edit)?",path):
@@ -492,7 +494,7 @@ class Handler(DiscoveryViews, InspirationViews, LocationViews, ReviewViews, Avai
         messages=self.db.execute("SELECT m.*,u.name FROM messages m JOIN users u ON u.id=m.sender WHERE shoot_id=? ORDER BY m.id DESC LIMIT 100",(s["id"],)).fetchall()
         bubbles=''.join(f'<div class="pilot-message"><strong>{esc(m["name"])}</strong><p>{esc(m["body"])}</p></div>' for m in reversed(messages))
         chat=self.form(f'/shoots/{s["id"]}/message',field("body","Сообщение",kind="textarea",required=True,limit=2000),"Отправить сообщение") if not restricted else "<p>Новые сообщения недоступны из-за блокировки. История сохранена.</p>"
-        review_panel=self.shoot_reviews(s)+self.location_options(s)
+        review_panel=self.delivery_summary(s)+self.shoot_reviews(s)+self.location_options(s)
         self.page(t["title"],f'<div class="pilot-panel"><span class="tag">{esc(reviews.completion_label(self.db,s))}</span><p>{esc(s["organizer_name"])} ↔ {esc(s["recipient_name"])}</p><dl class="pilot-terms">{desc}</dl><div class="pilot-actions">{actions}</div></div>{review_panel}<div class="pilot-panel"><h2>Обсуждение</h2>{bubbles or "<p>Сообщений пока нет.</p>"}{chat}</div><div class="pilot-panel"><h2>История согласования</h2><ol class="pilot-history">{events}</ol></div>')
 
     def post(self,path,f):
@@ -536,7 +538,7 @@ class Handler(DiscoveryViews, InspirationViews, LocationViews, ReviewViews, Avai
             return
         require_user(self.user)
         uid=self.user["id"]
-        if self.discovery_post(path,f) or self.inspiration_post(path,f) or self.location_post(path,f) or self.review_post(path,f) or self.availability_post(path,f) or self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
+        if self.delivery_post(path,f) or self.discovery_post(path,f) or self.inspiration_post(path,f) or self.location_post(path,f) or self.review_post(path,f) or self.availability_post(path,f) or self.professional_post(path,f) or self.casting_post(path,f) or self.communication_post(path,f) or self.team_post(path,f) or self.design_post(path,f):
             return
         if path=="/logout":
             self.rotate_session(None)

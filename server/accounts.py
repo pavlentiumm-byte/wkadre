@@ -62,6 +62,8 @@ def own_export(db,uid):
         "my_team_messages":rows("SELECT team_id,body,created_at FROM team_messages WHERE author=?"),
         "my_casting_applications":rows("SELECT casting_id,role,note,status,created_at FROM casting_applications WHERE applicant=?"),
         "my_casting_assessments":rows("SELECT c.id casting_id,a.id application_id,n.stage,n.notes,n.updated_at FROM casting_assessments n JOIN casting_applications a ON a.id=n.application_id JOIN castings c ON c.id=a.casting_id WHERE c.owner=?"),
+        "my_sent_deliverables":rows("SELECT shoot_id,note,url,status,revision,updated_at FROM shoot_deliveries WHERE sender=?"),
+        "my_delivery_events":rows("SELECT shoot_id,sender,action,revision,created_at FROM delivery_events WHERE actor=?"),
         "my_organized_shoots":rows("SELECT id,terms,status,revision,updated_at FROM shoots WHERE organizer=?"),
         "my_castings":rows("SELECT id,terms,deadline,status,created_at FROM castings WHERE owner=?"),
         "my_reviews":rows("SELECT rating,body,status,created_at FROM shoot_reviews WHERE author=?"),

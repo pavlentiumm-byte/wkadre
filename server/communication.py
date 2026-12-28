@@ -50,7 +50,7 @@ def excluded_people(db,user_id):
 def notify(db,recipient,actor,category,label,path,now=None):
     if recipient==actor:
         return
-    if not re.fullmatch(r"/(?:dialogs|shoots|castings|teams)/[0-9]{1,18}",path):
+    if not re.fullmatch(r"(?:/(?:dialogs|castings|teams)/[0-9]{1,18}|/shoots/[0-9]{1,18}(?:/deliverables)?)",path):
         raise ValueError("Invalid notification destination.")
     if blocked(db,recipient,actor) and category not in ("shoot_closed",):
         return

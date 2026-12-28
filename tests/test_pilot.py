@@ -71,6 +71,75 @@ class PilotTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
 
+    def test_private_result_delivery_versions_and_deadlines(self):
+        day=(date.today()-timedelta(days=4)).isoformat()
+        terms=dict(self.terms,date=day,delivery_date=(date.today()-timedelta(days=1)).isoformat(),
+                   organizer_deliverable="Retouched photos",recipient_deliverable="Selected frames")
+        self.assertEqual(self.a.request("/people/2/invite",terms)[0],200)
+        route="/shoots/1/deliverables"
+        send={"sender":"1","delivery_revision":"0","action":"submit","note":"<Synthetic delivery>","url":"https://example.com/album","confirm":"1"}
+        self.assertEqual(self.a.request(route,send)[0],403)
+        self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"accept"})[0],200)
+        self.assertIn("Отправка открывается",self.a.request(route)[1])
+        self.assertIn("Сроки моей передачи материалов",self.a.request("/calendar")[1])
+        self.assertIn("срок прошел",self.b.request("/calendar")[1])
+        self.assertEqual(self.a.request(route,send)[0],403)
+        self.assertEqual(self.a.request("/shoots/1/transition",{"revision":"2","action":"complete"})[0],200)
+        self.assertIn("Передать результат",self.a.request("/")[1])
+        self.assertEqual(self.c.request(route)[0],404)
+        self.assertEqual(self.c.request(route,send)[0],404)
+        self.assertEqual(self.b.request(route,send)[0],403)
+        self.assertEqual(self.a.request(route,send,csrf=False)[0],403)
+        self.assertEqual(self.a.request(route,dict(send,confirm=""))[0],403)
+        for link in ("http://example.com/a","https://u:pass@example.com/a","https://example.com/a?token=secret","https://example.com/a#secret","https://127.0.0.1/a","https://example.com:8443/a"):
+            self.assertEqual(self.a.request(route,dict(send,url=link))[0],400,link)
+        self.assertEqual(self.a.request(route,send)[0],200)
+        page=self.b.request(route)[1]
+        self.assertIn("&lt;Synthetic delivery&gt;",page)
+        self.assertIn("https://example.com/album",page)
+        self.assertNotIn("https://example.com/album",self.b.request("/notifications")[1])
+        self.assertIn("Проверь полученный результат",self.b.request("/")[1])
+        self.assertNotIn("https://example.com/album",self.b.request("/shoots/1")[1])
+        self.assertEqual(self.a.request("/teams/new",{"title":"Test shared team","brief":"General brief","shoot":"1"})[0],200)
+        self.assertEqual(self.a.request("/teams/1/invite",{"person":"3","role":"Стилист"})[0],200)
+        self.assertEqual(self.c.request("/teams/1/respond",{"decision":"accept"})[0],200)
+        self.assertNotIn("https://example.com/album",self.c.request("/teams/1")[1])
+        self.assertEqual(self.c.request(route)[0],404)
+        self.assertEqual(self.a.request(route,send)[0],409)
+        self.assertEqual(self.a.request(route,{"sender":"1","delivery_revision":"1","action":"receive","confirm":"1"})[0],403)
+        self.assertEqual(self.b.request(route,{"sender":"1","delivery_revision":"1","action":"request_changes","response_note":"Please change crop"})[0],200)
+        self.assertIn("Please change crop",self.a.request(route)[1])
+        self.assertEqual(self.a.request(route,dict(send,delivery_revision="2",note="Second version",url="https://example.com/revised"))[0],200)
+        self.assertNotIn("https://example.com/album",self.b.request(route)[1])
+        self.assertEqual(self.b.request(route,{"sender":"1","delivery_revision":"1","action":"receive","confirm":"1"})[0],409)
+        self.assertEqual(self.b.request(route,{"sender":"1","delivery_revision":"3","action":"receive","confirm":"1"})[0],200)
+        self.assertIn("Получение отмечено",self.a.request(route)[1])
+        self.assertNotIn("Опубликовать отзыв",self.a.request("/shoots/1")[1])
+        # Opposite direction is independent, and only own material is exported.
+        self.assertEqual(self.b.request(route,{"sender":"2","delivery_revision":"0","action":"submit","note":"Own selected frames","url":"","confirm":"1"})[0],200)
+        self.assertIn("Own selected frames",self.a.request(route)[1])
+        self.assertEqual(self.a.request(route,{"sender":"2","delivery_revision":"1","action":"receive","confirm":"1"})[0],200)
+        from server.accounts import own_export
+        with connect(self.db) as db:
+            self.assertEqual(own_export(db,1)["my_sent_deliverables"][0]["url"],"https://example.com/revised")
+            self.assertEqual(own_export(db,2)["my_sent_deliverables"][0]["url"],"")
+            self.assertEqual(own_export(db,3)["my_sent_deliverables"],[])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM delivery_events").fetchone()[0],6)
+        self.assertEqual(self.b.request("/people/1/block",{"confirm":"1"})[0],200)
+        self.assertNotIn("https://example.com/revised",self.b.request(route)[1])
+        self.assertEqual(self.a.request(route,dict(send,delivery_revision="4"))[0],403)
+        self.assertEqual(self.a.request(route,{"sender":"1","delivery_revision":"4","action":"withdraw","confirm":"1"})[0],200)
+        self.assertIn("Передача отозвана",self.b.request(route)[1])
+        self.assertNotIn("https://example.com/revised",self.a.request(route)[1])
+
+    def test_future_completed_shoot_cannot_deliver_yet(self):
+        future=(date.today()+timedelta(days=3)).isoformat()
+        self.assertEqual(self.a.request("/people/2/invite",dict(self.terms,date=future))[0],200)
+        self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"accept"})[0],200)
+        self.assertEqual(self.a.request("/shoots/1/transition",{"revision":"2","action":"complete"})[0],200)
+        self.assertEqual(self.a.request("/shoots/1/deliverables",{"sender":"1","delivery_revision":"0","action":"submit","note":"Early","confirm":"1"})[0],403)
+        self.assertIn("Отправка открывается",self.b.request("/shoots/1/deliverables")[1])
+
     def test_private_saved_filters_and_collections(self):
         import json
         self.assertEqual(self.b.request("/profile",{"name":"Bob test","role":"Модель","city":"Test only","specialties":"Fashion","rate":"3000","tfp":"1"})[0],200)

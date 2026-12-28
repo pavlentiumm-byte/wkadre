@@ -343,6 +343,25 @@ async function run(){
   await a.reload();
   await a.getByRole('button',{name:'Завершить съемку',exact:true}).click();
   assert.equal(await a.getByRole('button',{name:'Опубликовать отзыв'}).count(),0);
+  // The actual handoff is independent of reviews and follows the completed shoot.
+  await a.getByRole('link',{name:'Открыть передачу результатов'}).click();
+  const handoff=a.url();
+  const form=a.locator('form[action="/shoots/3/deliverables"]').filter({has:a.getByRole('button',{name:'Передать результат',exact:true})});
+  await form.locator('[name=note]').fill('Synthetic handoff - gallery only');
+  await form.locator('[name=url]').fill('https://example.com/synthetic-album');
+  await form.locator('[name=confirm]').check();
+  await form.getByRole('button',{name:'Передать результат',exact:true}).click();
+  assert.match(await a.locator('main').innerText(),/Передано, ждет отметки получения/);
+  const externalPrivate=await c.goto(handoff);
+  assert.equal(externalPrivate.status(),404);
+  await b.goto(handoff);
+  assert.match(await b.locator('main').innerText(),/Synthetic handoff - gallery only/);
+  const receipt=b.locator('form[action="/shoots/3/deliverables"]').filter({has:b.getByRole('button',{name:'Отметить получение',exact:true})});
+  await receipt.locator('[name=confirm]').check();
+  await receipt.getByRole('button',{name:'Отметить получение',exact:true}).click();
+  assert.match(await b.locator('main').innerText(),/Получение отмечено/);
+  await a.goto(reviewShoot);
+  await b.goto(reviewShoot);
   await b.reload();
   const confirmCompletion=b.locator('form[action="/shoots/3/attest"]').first();
   await confirmCompletion.locator('[name=confirm]').check();

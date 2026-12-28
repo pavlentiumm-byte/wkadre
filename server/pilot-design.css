@@ -165,3 +165,6 @@ main :is(h1,h2,h3){overflow-wrap:anywhere}
 @media(max-width:560px){.pilot-card-quick{grid-template-columns:1fr}}
 .pilot-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px;margin:20px 0}
 .pilot-pager span{color:var(--muted)}
+.pilot-delivery .pilot-url{overflow-wrap:anywhere;word-break:break-word}
+.pilot-delivery details summary{min-height:44px;cursor:pointer;padding:12px 0}
+.pilot-delivery .pilot-form{border-top:1px solid var(--line);padding-top:12px}
