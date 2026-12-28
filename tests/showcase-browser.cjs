@@ -40,7 +40,7 @@ async function main(){
    await form.getByRole('button',{name:'Войти',exact:true}).click();
    await p.waitForURL(connection.base+'/');
    assert.match(await p.locator('main').innerText(),/Твои люди/);
-   const routes=['/','/catalog','/castings','/shoots','/calendar','/teams','/portfolio','/profile','/plans','/app-install'];
+   const routes=['/','/catalog','/castings','/shoots','/calendar','/teams','/portfolio','/profile','/settings','/settings/security','/blocks','/plans','/app-install'];
    for(const width of [320,390,1280]){
     await p.setViewportSize({width,height:850});
     for(const route of routes){
@@ -73,7 +73,7 @@ async function main(){
   await check(makeup,'/teams/1',/Демо · Согласовать палитру/);
   assert.doesNotMatch(await makeup.locator('main').innerText(),/Демо · Реквизит/);
   await check(photo,'/dialogs/1',/Демо · Привет/);
-  console.log('PASS: full showcase, 4 roles, 120 responsive page checks, privacy, collections, budget, materials, candidate pipeline and visual portfolio');
+  console.log('PASS: full showcase, 4 roles, 156 responsive page checks, privacy, collections, budget, materials, candidate pipeline and visual portfolio');
  }finally{await browser.close();}
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});

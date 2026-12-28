@@ -194,14 +194,14 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
     def page(self, title, body, status=200):
         user = self.user
         nav = [("/", "◉", "Главная"), ("/catalog", "⌕", "Каталог"), ("/castings", "✧", "Кастинги"), ("/shoots", "◇", "Мои съемки"), ("/calendar", "▦", "Календарь"), ("/dialogs", "✉︎", "Сообщения"), ("/teams", "♧", "Команды"), ("/locations", "◇", "Локации"), ("/inspiration", "✧", "Вдохновение"),
-               ("/favorites", "♡", "Избранное"), ("/profile", "○", "Профиль")] if user else [("/", "◉", "Главная"), ("/login", "○", "Вход")]
+               ("/favorites", "♡", "Избранное"), ("/profile", "○", "Профиль"), ("/settings", "⚙", "Настройки")] if user else [("/", "◉", "Главная"), ("/login", "○", "Вход")]
         route=urlsplit(self.path).path
         if route=="/" and urlsplit(self.path).query and user:
             route="/catalog"
-        active="/catalog" if route.startswith(("/people","/collections","/saved-searches")) else "/profile" if route.startswith(("/services","/portfolio","/blocks","/settings")) else "/calendar" if route.startswith("/availability") else "/"+route.split("/")[1]
+        active="/catalog" if route.startswith(("/people","/collections","/saved-searches")) else "/settings" if route.startswith(("/settings","/blocks","/plans")) else "/profile" if route.startswith(("/services","/portfolio")) else "/calendar" if route.startswith("/availability") else "/"+route.split("/")[1]
         mobile_primary=("/", "/catalog", "/castings", "/dialogs", "/profile", "/login")
         links = "".join(f'<a href="{href}" title="{esc(label)}" class="{"pilot-nav-active" if href==active else ""}{" pilot-nav-extra" if href not in mobile_primary else ""}"'+(' aria-current="page"' if href==active else '')+f'>{design.nav_icon(href)}{label}</a>' for href,icon,label in nav)
-        quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a><a href="/collections">Подборки</a><a href="/locations">Локации</a><a href="/inspiration">Вдохновение</a></nav>' if user else ""
+        quick='<nav class="pilot-mobile-shortcuts" aria-label="Рабочие разделы"><a href="/settings"' + (' aria-current="page"' if active=="/settings" else '') + '>Настройки</a><a href="/shoots">Съемки</a><a href="/calendar">Календарь</a><a href="/teams">Команды</a><a href="/favorites">Избранное</a><a href="/collections">Подборки</a><a href="/locations">Локации</a><a href="/inspiration">Вдохновение</a></nav>' if user else ""
         prefs=design.appearance(self.db,user)
         intro="" if title in ("Главная","Творчество начинается здесь") else f'<section class="intro"><span class="eyebrow">ВКАДРЕ / РАБОЧИЙ ПИЛОТ</span><h1>{esc(title)}</h1></section>'
         header = self.form("/logout", "", "Выйти") if user else '<a href="/login">Войти</a>'
@@ -325,6 +325,13 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
             self.page("Творчество начинается здесь", design.landing_hero(False)+'<div class="pilot-auth" id="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'<a href="/recover">Забыл пароль?</a></section>'+registration+'</div>')
             return
         require_user(self.user)
+        if path=="/settings":
+            self.page("Настройки",
+                '<section class="pilot-panel"><h2>Оформление</h2><p>Выбери цветовую палитру и светлую или темную тему. Настройки сохраняются только для твоего аккаунта.</p>'+self.form("/settings/appearance",design.appearance_fields(self.db,self.user),"Сохранить оформление")+'</section>'
+                '<section class="pilot-panel"><h2>Аккаунт и конфиденциальность</h2><p>Пароль, активные сеансы, код восстановления и выгрузка данных.</p><div class="pilot-profile-actions"><a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a><a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a></div></section>'
+                '<section class="pilot-panel"><h2>Уведомления и подписка</h2><p>Просмотр уведомлений и идея будущих тарифов. Платежи пока не подключены.</p><div class="pilot-profile-actions"><a class="pilot-secondary" href="/notifications">Уведомления</a><a class="pilot-secondary" href="/plans">Идея будущей подписки</a></div></section>'
+                '<section class="pilot-panel"><h2>Профиль и приложение</h2><div class="pilot-profile-actions"><a class="pilot-secondary" href="/profile">Редактировать профиль</a><a class="pilot-secondary" href="/calendar#availability">Моя доступность</a><a class="pilot-secondary" href="/app-install">Установить приложение</a></div></section>')
+            return
         if path=="/plans":
             self.page("Идея будущей подписки",pricing.page())
             return
@@ -403,7 +410,7 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
             profile = field("name","Псевдоним",u["name"],required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES],u["role"])+field("city","Город",u["city"],limit=100)+field("specialties","Жанры и специализация",u["specialties"],limit=200)+field("bio","О себе",u["bio"],"textarea",limit=2000)+field("rate","Стоимость в ₽/час",u["rate"] if u["rate"] is not None else "",limit=9)+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if u["tfp"] else ""}> Готовность к TFP</label>'
             details=profiles.get_details(self.db,u["id"],u["role"])
             detail_form=''.join(field("detail_"+k,label,details.get(k,""),limit=limit) for k,(label,limit,bounds) in profiles.fields_for(u["role"]).items())
-            self.page("Мой профиль",design.profile_checklist(self.db,u)+'<div class="pilot-panel" id="profile-basics">'+self.form("/profile",profile)+'</div><div class="pilot-panel" id="professional-details"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a> <a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a> <a class="pilot-secondary" href="/plans">Идея будущей подписки</a> <a class="pilot-secondary" href="/calendar#availability">Моя доступность</a> <a class="pilot-secondary" href="/locations/mine">Мои локации</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>'+self.received_reviews(u["id"]))
+            self.page("Мой профиль",design.profile_checklist(self.db,u)+'<div class="pilot-panel" id="profile-basics">'+self.form("/profile",profile)+'</div><div class="pilot-panel" id="professional-details"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/settings">Настройки</a> <a class="pilot-secondary" href="/calendar#availability">Моя доступность</a> <a class="pilot-secondary" href="/locations/mine">Мои локации</a></div>'+self.received_reviews(u["id"]))
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})", path):
             p = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id=?", (int(match[1]),)).fetchone()

@@ -176,3 +176,5 @@ main :is(h1,h2,h3){overflow-wrap:anywhere}
 .pilot-plan-card .pilot-plan-price{font-size:clamp(22px,3vw,30px);font-weight:600;line-height:1.2;color:var(--ink);overflow-wrap:anywhere}
 .pilot-plan-card ul{padding-left:20px;line-height:1.65}
 .pilot-plan-card li{margin:8px 0}
+
+.pilot-mobile-shortcuts a[aria-current="page"]{background:var(--nav-active);color:var(--ink);font-weight:600}

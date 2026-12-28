@@ -281,11 +281,14 @@ async function run(){
     await b.goto(new URL('/catalog',base).href);await b.screenshot({path:path.join(shotDir,'mobile-catalog.png'),fullPage:true});
   }
   for(const palette of ['sage','sand','slate']) for(const theme of ['light','dark']){
-    await b.goto(new URL('/profile',base).href);
+    await b.goto(base);
+    await b.locator('.pilot-mobile-shortcuts').getByRole('link',{name:'Настройки',exact:true}).click();
+    await b.waitForURL('**/settings');
     const appearance=b.locator('form[action="/settings/appearance"]');
     await appearance.locator('[name=palette]').selectOption(palette);
     await appearance.locator('[name=theme]').selectOption(theme);
     await appearance.getByRole('button',{name:'Сохранить оформление'}).click();
+    await b.waitForURL('**/settings');
     await b.goto(base);
     assert.equal(await b.locator('html').getAttribute('data-palette'),palette);
     assert.equal(await b.locator('html').getAttribute('data-theme'),theme);

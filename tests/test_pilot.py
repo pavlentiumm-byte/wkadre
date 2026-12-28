@@ -181,7 +181,7 @@ class PilotTests(unittest.TestCase):
             self.assertIn(label,page)
         self.assertNotIn('action="/plans',page)
         self.assertEqual(self.a.request("/plans",{"plan":"Pro"})[0],404)
-        self.assertIn("Идея будущей подписки",self.a.request("/profile")[1])
+        self.assertIn("Идея будущей подписки",self.a.request("/settings")[1])
         self.assertIn("МСК (UTC+03)",self.a.request("/people/2/invite")[1])
 
     def test_private_project_budget_exact_rounding_and_archive(self):
@@ -1368,6 +1368,19 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.c.request("/teams/1/leave",{"confirm":"1"})[0],200)
         self.assertIn("Hidden brief",self.b.request("/teams/1")[1])
         self.assertEqual(self.a.request("/teams/1/invite",{"person":"3","role":"Стилист"})[0],409)
+
+    def test_settings_is_discoverable_and_private(self):
+        for client in (self.a,self.b):
+            status,home=client.request("/")
+            self.assertEqual(status,200)
+            self.assertIn('href="/settings"',home)
+            status,page=client.request("/settings")
+            self.assertEqual(status,200)
+            self.assertIn('aria-current="page"',page)
+            for route in ("/settings/appearance","/settings/security","/blocks","/plans","/notifications","/profile","/app-install"):
+                self.assertIn(route,page)
+            self.assertIn('href="/settings"',client.request("/profile")[1])
+        self.assertNotIn('name="palette"',self.a.request("/profile")[1])
 
     def test_appearance_is_validated_and_account_specific(self):
         self.assertIn('data-palette="sage" data-theme="light"',self.a.request("/")[1])

@@ -96,6 +96,7 @@ class AccountViews:
         code=self.db.execute("SELECT 1 FROM recovery_codes WHERE user_id=?",(uid,)).fetchone()
         current=field("current_password","Текущий пароль",kind="password",required=True,limit=128)
         self.page("Безопасность аккаунта",
+            '<p><a class="pilot-secondary" href="/settings">К настройкам</a></p>'
             '<section class="pilot-panel"><h2>Смена пароля</h2><p>Все другие сеансы будут завершены. Старый код восстановления перестанет действовать.</p>'+self.form("/settings/password",current+password_fields(),"Изменить пароль")+'</section>'
             '<section class="pilot-panel"><h2>Код восстановления</h2><p>'+("Код уже создан. Новый код отменит предыдущий." if code else "Код еще не создан.")+' Сохрани код отдельно, он показывается только один раз. Не передавай его другим.</p>'+self.form("/settings/recovery",current,"Создать новый код")+'</section>'
             f'<section class="pilot-panel"><h2>Активные сеансы: {count}</h2><p>Заверши все другие сеансы, если входил с чужого устройства.</p>'+self.form("/settings/sessions",current,"Завершить другие сеансы")+'</section>'

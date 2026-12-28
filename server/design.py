@@ -40,6 +40,7 @@ def nav_icon(route):
       "/inspiration": '<path d="M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5"/><circle cx="15" cy="8" r="1"/>',
       "/locations": '<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.5"/>',
       "/profile": '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
+      "/settings": '<circle cx="12" cy="12" r="3.5"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/><circle cx="12" cy="12" r="7"/>',
       "/login": '<path d="M10 4h10v16H10m-7-8h12m-5-5 5 5-5 5"/>',
     }
     return '<svg aria-hidden="true" focusable="false" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+paths[route]+'</svg>'
@@ -184,5 +185,5 @@ class DesignViews:
             raise Problem(400,"Выбери доступную палитру и тему.")
         self.db.execute("INSERT INTO appearance VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET palette=excluded.palette,theme=excluded.theme",(self.user["id"],palette,theme))
         self.db.commit()
-        self.redirect("/profile")
+        self.redirect("/settings")
         return True
