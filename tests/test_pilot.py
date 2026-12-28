@@ -71,6 +71,88 @@ class PilotTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
 
+    def test_private_project_budget_exact_rounding_and_archive(self):
+        self.assertEqual(self.a.request("/teams/new",{"title":"Test project","brief":"General brief","shoot":""})[0],200)
+        route="/teams/1/budget"
+        row={"category":"studio","title":"Private studio estimate","quantity":"1,25","unit":"hour","price":"0.02","actual":"0.02"}
+        self.assertIn("Только организатор",self.a.request(route)[1])
+        self.assertEqual(self.b.request(route)[0],404)
+        self.assertEqual(self.a.request(route,row,csrf=False)[0],403)
+        for changes in ({"quantity":"0"},{"quantity":"1.001"},{"price":"-1"},{"price":"1e2"},{"actual":"NaN"},{"category":"bad"},{"unit":"bad"}):
+            self.assertEqual(self.a.request(route,dict(row,**changes))[0],400,changes)
+        self.assertEqual(self.a.request(route,row)[0],200)
+        page=self.a.request(route)[1]
+        self.assertIn("0,03 ₽",page)
+        self.assertIn("0,02 ₽",page)
+        self.assertIn("1 из 1 строк",page)
+        self.assertEqual(self.a.request(route,dict(row,title="Second private item",quantity="2",price="1000.27",actual=""))[0],200)
+        page=self.a.request(route)[1]
+        self.assertIn("2 000,57 ₽",page)
+        self.assertIn("1 из 2 строк",page)
+        self.assertEqual(self.a.request("/teams/1/invite",{"person":"2","role":"Модель"})[0],200)
+        self.assertEqual(self.b.request(route)[0],404)
+        self.assertEqual(self.b.request("/teams/1/respond",{"decision":"accept"})[0],200)
+        self.assertNotIn("Личная смета проекта",self.b.request("/teams/1")[1])
+        self.assertNotIn("Private studio estimate",self.b.request("/teams/1")[1])
+        self.assertEqual(self.b.request(route)[0],404)
+        self.assertEqual(self.b.request(route,row)[0],404)
+        self.assertEqual(self.b.request(route+"/1/edit")[0],404)
+        self.assertEqual(self.b.request(route+"/1/delete",{"revision":"1","confirm":"1"})[0],404)
+        self.assertEqual(self.a.request(route+"/1/edit",dict(row,revision="1",actual="0"))[0],200)
+        self.assertEqual(self.a.request(route+"/1/edit",dict(row,revision="1"))[0],409)
+        self.assertEqual(self.a.request(route+"/1/delete",{"revision":"1","confirm":"1"})[0],409)
+        self.assertEqual(self.a.request(route+"/1/delete",{"revision":"2","confirm":"0"})[0],400)
+        self.assertEqual(self.a.request("/teams/1/state",{"revision":"1","state":"archived"})[0],200)
+        self.assertIn("Private studio estimate",self.a.request(route)[1])
+        self.assertNotIn('name="quantity"',self.a.request(route)[1])
+        self.assertEqual(self.a.request(route,row)[0],403)
+        self.assertEqual(self.a.request(route+"/1/edit")[0],403)
+        self.assertEqual(self.a.request(route+"/1/delete",{"revision":"2","confirm":"1"})[0],403)
+        from server.accounts import own_export
+        with connect(self.db) as db:
+            exported=own_export(db,1)["my_team_budgets"]
+            self.assertEqual(len(exported),2)
+            self.assertEqual(exported[0]["quantity100"],125)
+            self.assertEqual(exported[0]["actual_cents"],0)
+            self.assertIsNone(exported[1]["actual_cents"])
+            self.assertEqual(own_export(db,2)["my_team_budgets"],[])
+        self.assertEqual(self.a.request("/teams/1/state",{"revision":"2","state":"active"})[0],200)
+        self.assertEqual(self.a.request(route+"/1/delete",{"revision":"2","confirm":"1"})[0],200)
+        self.assertNotIn("Private studio estimate",self.a.request(route)[1])
+
+    def test_team_task_stages_and_private_personal_deadlines(self):
+        self.assertEqual(self.a.request("/teams/new",{"title":"General project","brief":"Shared brief"})[0],200)
+        self.assertEqual(self.a.request("/teams/1/invite",{"person":"2","role":"Модель"})[0],200)
+        self.assertEqual(self.b.request("/teams/1/respond",{"decision":"accept"})[0],200)
+        due=(date.today()-timedelta(days=1)).isoformat()
+        task={"title":"Prepare garment test","notes":"General team task","assignee":"2","deadline":due,"stage":"preparation"}
+        self.assertEqual(self.a.request("/teams/1/tasks",dict(task,stage="bad"))[0],400)
+        self.assertEqual(self.a.request("/teams/1/tasks",task)[0],200)
+        self.assertIn("Подготовка · 0 из 1",self.b.request("/teams/1")[1])
+        self.assertIn("срок прошел",self.b.request("/teams/1")[1])
+        self.assertIn("Prepare garment test",self.b.request("/calendar")[1])
+        self.assertIn("Prepare garment test",self.b.request("/")[1])
+        self.assertNotIn("Prepare garment test",self.a.request("/calendar")[1])
+        self.assertNotIn("Prepare garment test",self.c.request("/calendar")[1])
+        self.assertEqual(self.a.request("/teams/1/tasks/1/edit",dict(task,revision="1",stage="shoot"))[0],200)
+        self.assertIn("День съемки · 0 из 1",self.b.request("/teams/1")[1])
+        self.assertEqual(self.b.request("/teams/1/tasks/1/toggle",{"revision":"1"})[0],409)
+        self.assertEqual(self.b.request("/teams/1/tasks/1/toggle",{"revision":"2"})[0],200)
+        self.assertIn("День съемки · 1 из 1",self.b.request("/teams/1")[1])
+        self.assertNotIn("Prepare garment test",self.b.request("/calendar")[1])
+        # Migration of old task table is non-destructive and explicit about unspecified stages.
+        import sqlite3
+        from server import project_plan
+        db=sqlite3.connect(":memory:")
+        try:
+            db.execute("CREATE TABLE team_tasks(id INTEGER PRIMARY KEY,title TEXT)")
+            db.execute("INSERT INTO team_tasks VALUES(1,'Existing task')")
+            project_plan.migrate(db)
+            project_plan.migrate(db)
+            self.assertEqual(db.execute("SELECT title,stage FROM team_tasks").fetchone(),("Existing task","unspecified"))
+        finally:
+            db.close()
+
     def test_private_result_delivery_versions_and_deadlines(self):
         day=(date.today()-timedelta(days=4)).isoformat()
         terms=dict(self.terms,date=day,delivery_date=(date.today()-timedelta(days=1)).isoformat(),

@@ -2,7 +2,7 @@
 import json
 import re
 import time
-from server import communication as com, profiles, teams
+from server import communication as com, profiles, teams, project_plan
 from server.common import Problem, ROLES, esc, field, select
 
 class TeamViews:
@@ -47,7 +47,7 @@ class TeamViews:
                 raise Problem(404,"Задача недоступна для редактирования.")
             members=self.db.execute("SELECT u.id,u.name FROM team_members m JOIN users u ON u.id=m.person WHERE m.team_id=? AND m.status='accepted'",(tid,)).fetchall()
             options=[("","Без исполнителя")]+[(m["id"],m["name"]) for m in members]
-            fields=f'<input type="hidden" name="revision" value="{task["revision"]}">'+field("title","Название задачи",task["title"],required=True,limit=100)+field("notes","Описание",task["notes"],kind="textarea",limit=1000)+select("assignee","Исполнитель",options,task["assignee"] or "")+field("deadline","Срок",task["deadline"],kind="date")
+            fields=f'<input type="hidden" name="revision" value="{task["revision"]}">'+field("title","Название задачи",task["title"],required=True,limit=100)+field("notes","Описание",task["notes"],kind="textarea",limit=1000)+select("assignee","Исполнитель",options,task["assignee"] or "")+field("deadline","Срок",task["deadline"],kind="date")+project_plan.stage_field(task["stage"])
             self.page("Редактировать задачу",'<div class="pilot-panel">'+self.form(path,fields)+'</div>')
             return True
         if match:=re.fullmatch(r"/teams/([0-9]{1,18})",path):
@@ -83,6 +83,8 @@ class TeamViews:
                 body+=f'<a class="pilot-secondary" href="/shoots/{shoot["id"]}">Связанная договоренность о съемке</a>'
         if conflict:
             body+='<p role="alert">Из-за блокировки новые действия приостановлены. Проверь состав участников.</p>'
+        if owner:
+            body+=f'<p><a class="pilot-secondary" href="/teams/{tid}/budget">Личная смета проекта</a></p>'
         if owner and writable:
             fields=f'<input type="hidden" name="revision" value="{t["revision"]}">'+field("title","Название",t["title"],required=True,limit=100)+field("brief","Общий бриф",t["brief"],kind="textarea",limit=2000)
             body+=self.form(f"/teams/{tid}/edit",fields,"Обновить бриф")
@@ -108,17 +110,23 @@ class TeamViews:
         body+='</div>'
         tasks=self.db.execute("""SELECT t.*,u.name assignee_name FROM team_tasks t
            LEFT JOIN users u ON u.id=t.assignee WHERE team_id=? ORDER BY done,id""",(tid,)).fetchall()
-        body+='<div class="pilot-panel"><h2>Задачи</h2>'
-        for task in tasks:
-            body+=f'<article class="pilot-service"><span class="tag">{"Готово" if task["done"] else "В работе"}</span><h3>{esc(task["title"])}</h3><p>{esc(task["assignee_name"] or "Без исполнителя")} · {esc(task["deadline"] or "Без срока")}</p><p class="pilot-text">{esc(task["notes"])}</p>'
-            if writable and owner and not task["done"]:
-                body+=f'<a class="pilot-secondary" href="/teams/{tid}/tasks/{task["id"]}/edit">Изменить задачу</a>'
-            if writable and (owner or task["assignee"]==uid):
-                body+=self.form(f'/teams/{tid}/tasks/{task["id"]}/toggle',f'<input type="hidden" name="revision" value="{task["revision"]}">',"Вернуть в работу" if task["done"] else "Выполнено")
-            body+='</article>'
+        body+='<div class="pilot-panel" id="tasks"><h2>Задачи и этапы</h2><p>Этапы помогают спланировать подготовку, день съемки и передачу результата. Только принятые участники видят задачи; личные условия и смета отдельно.</p>'
+        for stage,label in project_plan.STAGES.items():
+            group=[task for task in tasks if task["stage"]==stage]
+            if not group:
+                continue
+            done=sum(task["done"] for task in group)
+            body+=f'<h3 class="pilot-task-stage">{esc(label)} · {done} из {len(group)}</h3>'
+            for task in group:
+                body+=f'<article class="pilot-service"><span class="tag">{esc(project_plan.task_label(task))}</span><h3>{esc(task["title"])}</h3><p>{esc(task["assignee_name"] or "Без исполнителя")} · {esc(task["deadline"] or "Без срока")}</p><p class="pilot-text">{esc(task["notes"])}</p>'
+                if writable and owner and not task["done"]:
+                    body+=f'<a class="pilot-secondary" href="/teams/{tid}/tasks/{task["id"]}/edit">Изменить задачу</a>'
+                if writable and (owner or task["assignee"]==uid):
+                    body+=self.form(f'/teams/{tid}/tasks/{task["id"]}/toggle',f'<input type="hidden" name="revision" value="{task["revision"]}">',"Вернуть в работу" if task["done"] else "Выполнено")
+                body+='</article>'
         if writable:
             options=[("","Без исполнителя")]+active if owner else [(uid,self.user["name"])]
-            fields=field("title","Новая задача",required=True,limit=100)+field("notes","Описание",kind="textarea",limit=1000)+select("assignee","Исполнитель",options)+field("deadline","Срок",kind="date")
+            fields=field("title","Новая задача",required=True,limit=100)+field("notes","Описание",kind="textarea",limit=1000)+select("assignee","Исполнитель",options)+field("deadline","Срок",kind="date")+project_plan.stage_field()
             body+=self.form(f"/teams/{tid}/tasks",fields,"Добавить задачу")
         body+='</div><div class="pilot-panel"><h2>Референсы</h2>'
         references=self.db.execute("SELECT r.*,u.name FROM team_references r JOIN users u ON u.id=r.author WHERE team_id=? ORDER BY r.id DESC",(tid,)).fetchall()
@@ -235,12 +243,13 @@ class TeamViews:
             title=profiles.valid_text(f.get("title",""),"Название задачи",100,True)
             notes=profiles.valid_text(f.get("notes",""),"Описание",1000)
             due=teams.valid_task_date(f.get("deadline",""))
+            stage=project_plan.validate(f)
             assignee=profiles.optional_int(f.get("assignee",""),"Исполнитель",1,999999999)
             if (not owner and assignee!=uid) or (assignee is not None and assignee not in teams.members(self.db,tid)):
                 raise Problem(403,"Назначение недоступно.")
             if self.db.execute("SELECT COUNT(*) FROM team_tasks WHERE team_id=?",(tid,)).fetchone()[0]>=100:
                 raise Problem(400,"До 100 задач на проект.")
-            self.db.execute("INSERT INTO team_tasks(team_id,author,assignee,title,notes,deadline,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",(tid,uid,assignee,title,notes,due,now,now))
+            self.db.execute("INSERT INTO team_tasks(team_id,author,assignee,title,notes,deadline,created_at,updated_at,stage) VALUES (?,?,?,?,?,?,?,?,?)",(tid,uid,assignee,title,notes,due,now,now,stage))
             if assignee:
                 com.notify(self.db,assignee,uid,"team_task","Новая задача в проекте",f"/teams/{tid}",now)
         elif action.startswith("tasks/"):
@@ -256,10 +265,11 @@ class TeamViews:
                 title=profiles.valid_text(f.get("title",""),"Название задачи",100,True)
                 notes=profiles.valid_text(f.get("notes",""),"Описание",1000)
                 due=teams.valid_task_date(f.get("deadline",""))
+                stage=project_plan.validate(dict(f,stage=f.get("stage",task["stage"])))
                 assignee=profiles.optional_int(f.get("assignee",""),"Исполнитель",1,999999999)
                 if assignee is not None and assignee not in teams.members(self.db,tid):
                     raise Problem(403,"Исполнитель не входит в команду.")
-                self.db.execute("UPDATE team_tasks SET title=?,notes=?,deadline=?,assignee=?,revision=revision+1,updated_at=? WHERE id=?",(title,notes,due,assignee,now,task_id))
+                self.db.execute("UPDATE team_tasks SET title=?,notes=?,deadline=?,assignee=?,stage=?,revision=revision+1,updated_at=? WHERE id=?",(title,notes,due,assignee,stage,now,task_id))
                 if assignee:
                     com.notify(self.db,assignee,uid,"team_task","Задача обновлена",f"/teams/{tid}",now)
             else:

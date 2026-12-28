@@ -168,3 +168,6 @@ main :is(h1,h2,h3){overflow-wrap:anywhere}
 .pilot-delivery .pilot-url{overflow-wrap:anywhere;word-break:break-word}
 .pilot-delivery details summary{min-height:44px;cursor:pointer;padding:12px 0}
 .pilot-delivery .pilot-form{border-top:1px solid var(--line);padding-top:12px}
+.pilot-task-stage{margin-top:20px;padding:10px 0;border-bottom:1px solid var(--line);font-size:18px}
+.pilot-budget-total{font-weight:600;font-size:23px;overflow-wrap:anywhere}
+#tasks{scroll-margin-top:24px}
