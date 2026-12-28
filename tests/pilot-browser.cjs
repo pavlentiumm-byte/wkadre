@@ -431,7 +431,28 @@ async function run(){
   await c.goto(new URL('/demo/',base).href);
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
-  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting pipeline comparison and copy, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, location shortlist and reapproval, opt-in inspiration, intermediate widths, four role dashboards, recipient withdrawal, unchanged demo');
+  // Manifest and service worker use actual browser APIs; no offline private data.
+  await a.goto(new URL('/app-install',base).href);
+  assert.match(await a.locator('main').innerText(),/ВКадре как приложение/);
+  const cdp=await a.context().newCDPSession(a);
+  const appManifest=await cdp.send('Page.getAppManifest');
+  assert.equal(appManifest.errors.filter(e=>e.critical).length,0);
+  assert.equal(JSON.parse(appManifest.data).display,'standalone');
+  await a.waitForFunction(()=>navigator.serviceWorker.controller!==null,{},{timeout:10000});
+  assert.equal(await a.evaluate(async()=>(await caches.keys()).length),0);
+  await a.goto(shoot);
+  assert.match(await a.locator('main').innerText(),/Synthetic fashion shoot/);
+  assert.equal(await a.evaluate(async()=>(await caches.keys()).length),0);
+  await a.context().setOffline(true);
+  await a.goto(shoot);
+  assert.match(await a.locator('body').innerText(),/Нет соединения с ВКадре/);
+  assert.doesNotMatch(await a.locator('body').innerText(),/Synthetic fashion shoot|Test Alice|Test Bob/);
+  assert.equal(await a.locator('form').count(),0);
+  await a.context().setOffline(false);
+  await a.goto(shoot);
+  assert.match(await a.locator('main').innerText(),/Synthetic fashion shoot/);
+  assert.equal(await a.evaluate(async()=>(await caches.keys()).length),0);
+  console.log('PASS: three isolated browser sessions, profiles, services, portfolio image, casting pipeline comparison and copy, shared invite, team consent, task/reference/chat, privacy, revision, CSRF, persistence, 320/390/1280 layout, keyboard skip, six appearance combinations, account recovery, calendar availability, mutual completion and reviews, location shortlist and reapproval, opt-in inspiration, intermediate widths, four role dashboards, recipient withdrawal, unchanged demo, manifest, network-only PWA and private offline fallback');
  } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(dir,{recursive:true,force:true});});

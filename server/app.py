@@ -20,7 +20,7 @@ from server.availability import AvailabilityViews
 from server.reviews import ReviewViews
 from server.locations import LocationViews
 from server.inspiration import InspirationViews
-from server import briefs
+from server import briefs, pwa_support
 from server.common import normalize_terms, Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms, require_user
 from server.profile_views import ProfileViews
 from server.casting_views import CastingViews
@@ -128,7 +128,7 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
         self.send_header("Referrer-Policy", "same-origin")
         if not self.path.startswith("/demo/"):
             self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self'; script-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header("Content-Security-Policy", f"default-src 'self'; style-src 'self'; img-src 'self'; script-src '{pwa_support.REGISTER_HASH}'; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.send_header("Cache-Control", "no-store")
         for key, value in headers:
             self.send_header(key, value)
@@ -194,15 +194,20 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
         if user:
             unread=self.db.execute("SELECT COUNT(*) FROM notifications WHERE recipient=? AND read_at IS NULL",(user["id"],)).fetchone()[0]
             identity+=f'<a class="pilot-notification-link" href="/notifications" aria-label="Уведомления: {unread}">Уведомления ({unread})</a>' 
-        self.send_content(status, f'''<!doctype html><html lang="ru" data-palette="{esc(prefs["palette"])}" data-theme="{esc(prefs["theme"])}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        self.send_content(status, f'''<!doctype html><html lang="ru" data-palette="{esc(prefs["palette"])}" data-theme="{esc(prefs["theme"])}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+{pwa_support.head()}
 <title>{esc(title)} - ВКадре</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/pilot.css"><link rel="stylesheet" href="/pilot-design.css"></head><body>
 <a class="pilot-skip" href="#main-content">Перейти к содержанию</a><aside><a class="logo" href="/">◉ ВКадре</a><div class="city">Творческое сообщество · 18+</div><div class="nav-title">РАБОЧИЙ ПИЛОТ</div><nav aria-label="Главное меню">{links}</nav><div class="side-note">✧<br>Создавай вместе.<small><a href="/demo/">Открыть исходный локальный демо-сайт</a></small></div></aside>
 <main id="main-content" tabindex="-1"><header><div class="pilot-breadcrumb"><a class="mobile-logo" href="/">ВКадре</a><span>Сообщество / {esc(title)}</span></div><div class="pilot-header">{identity}{header}</div></header>{quick}
 <div class="pilot-warning">Закрытый тестовый режим. Используй вымышленные профили и условия, не вводи реальные персональные данные. <a href="/demo/">Демоверсия</a></div>
 {intro}
-{body}<footer><span>◉ Хорошие кадры начинаются с хороших знакомств.</span><span>Создавай вместе ↗</span></footer></main></body></html>''')
+{body}<footer><span>◉ Хорошие кадры начинаются с хороших знакомств.</span><a href="/app-install">Установить приложение</a></footer></main></body></html>''')
 
     def safe_static(self, path):
+        if path in pwa_support.ASSETS:
+            name,mime=pwa_support.ASSETS[path]
+            self.send_content(200,(pwa_support.ROOT/name).read_bytes(),mime)
+            return True
         if path in ("/styles.css", "/pilot.css","/pilot-design.css"):
             target = ROOT / (("server/"+path[1:]) if path != "/styles.css" else "styles.css")
         elif path == "/demo/":
@@ -285,6 +290,9 @@ class Handler(InspirationViews, LocationViews, ReviewViews, AvailabilityViews, A
             self.db.close()
 
     def get(self, path, query):
+        if path=="/app-install":
+            self.page("Установить ВКадре",pwa_support.install_page())
+            return
         if self.account_get(path):
             return
         if path == "/login" or (path == "/" and self.user is None):

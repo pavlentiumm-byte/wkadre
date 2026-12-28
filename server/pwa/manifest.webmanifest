@@ -1,0 +1,23 @@
+{
+  "id": "/",
+  "name": "ВКадре",
+  "short_name": "ВКадре",
+  "description": "Творческое сообщество: специалисты, кастинги и совместные съемки. Закрытый тестовый режим.",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f6f4",
+  "theme_color": "#3d5447",
+  "icons": [
+    {"src": "/pwa/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/pwa/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/pwa/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Каталог", "url": "/catalog"},
+    {"name": "Кастинги", "url": "/castings"},
+    {"name": "Мои съемки", "url": "/shoots"},
+    {"name": "Календарь", "url": "/calendar"}
+  ]
+}

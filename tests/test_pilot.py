@@ -71,6 +71,46 @@ class PilotTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
 
+    def test_pwa_manifest_icons_and_static_requests_no_session(self):
+        import json, io, base64, hashlib
+        from PIL import Image
+        client=Client(self.base)
+        with connect(self.db) as db:
+            before=db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        with client.opener.open(self.base+"/manifest.webmanifest") as r:
+            self.assertEqual(r.headers.get_content_type(),"application/manifest+json")
+            self.assertEqual(r.headers["Cache-Control"],"no-store")
+            self.assertIsNone(r.headers.get("Set-Cookie"))
+            manifest=json.loads(r.read())
+        self.assertEqual(manifest["display"],"standalone")
+        self.assertEqual(manifest["scope"],"/")
+        self.assertEqual(manifest["start_url"],"/")
+        for icon in manifest["icons"]:
+            with client.opener.open(self.base+icon["src"]) as r:
+                self.assertEqual(r.headers.get_content_type(),"image/png")
+                self.assertEqual(r.headers["Cache-Control"],"no-store")
+                self.assertIsNone(r.headers.get("Set-Cookie"))
+                self.assertEqual(Image.open(io.BytesIO(r.read())).size,tuple(map(int,icon["sizes"].split("x"))))
+        with client.opener.open(self.base+"/pwa/apple-touch-icon.png") as r:
+            self.assertEqual(Image.open(io.BytesIO(r.read())).size,(180,180))
+        with client.opener.open(self.base+"/pwa-register.js") as r:
+            integrity="sha256-"+base64.b64encode(hashlib.sha256(r.read()).digest()).decode()
+        with client.opener.open(self.base+"/pwa-worker.js") as r:
+            self.assertEqual(r.headers.get_content_type(),"text/javascript")
+            self.assertIsNone(r.headers.get("Set-Cookie"))
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],before)
+        with self.a.opener.open(self.base+"/app-install") as r:
+            page=r.read().decode()
+            self.assertIn('integrity="'+integrity+'"',page)
+            self.assertIn("script-src '"+integrity+"'",r.headers["Content-Security-Policy"])
+            self.assertIn('rel="manifest"',page)
+            self.assertIn("worker-src 'self'",r.headers["Content-Security-Policy"])
+            self.assertIn("no-store",r.headers["Cache-Control"])
+            self.assertIn("HTTPS",page)
+        self.assertEqual(self.a.request("/pwa/make_icons.py")[0],404)
+        self.assertEqual(self.b.request("/pwa/../app.py")[0],404)
+
     def test_brief_templates_safe_copy_and_legacy_terms(self):
         import json
         for key in ("tfp","commercial","fashion","catalog","beauty"):
