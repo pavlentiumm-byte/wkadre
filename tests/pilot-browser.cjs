@@ -305,6 +305,11 @@ async function run(){
   await sidebar.locator('[data-sidebar-toggle]').click();
   assert.equal(await a.locator('html').getAttribute('data-sidebar'),'collapsed');
   await sidebar.locator('.pilot-more > summary').click();
+  assert.ok(await sidebar.locator('.pilot-more-list a[href="/favorites"]').evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+    return hit===el||el.contains(hit);
+  }),'collapsed More menu must not be clipped');
   await sidebar.locator('.pilot-more-list a[href="/favorites"]').click();
   await a.waitForURL('**/favorites');
   assert.equal(await a.locator('html').getAttribute('data-sidebar'),'collapsed');
