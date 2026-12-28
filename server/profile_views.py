@@ -2,10 +2,68 @@
 import json
 import re
 import time
-from server import profiles, communication as com
-from server.common import Problem, esc, field, select
+from server import profiles, communication as com, design, settings_views
+from server.common import Problem, ROLES, esc, field, select
 
 class ProfileViews:
+    def own_profile(self):
+        """Read-only owner view; edit controls link to existing protected routes."""
+        u=self.user
+        uid=u["id"]
+        cover=profiles.profile_cover(self.db,uid)
+        media=(f'<img class="own-profile-photo" src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио">' if cover else
+               f'<div class="own-profile-placeholder" aria-label="Обложка не выбрана">{esc(u["name"][:1].upper())}</div>')
+        rate=f'от {u["rate"]} ₽/час' if u["rate"] is not None else "Цена обсуждается"
+        tfp='<span class="tag">TFP</span>' if u["tfp"] else ""
+        projects=self.db.execute("SELECT id,title,description,credits,project_kind FROM portfolio_projects WHERE user_id=? ORDER BY id DESC",(uid,)).fetchall()
+        services=self.db.execute("SELECT id,title,description,price,duration FROM services WHERE user_id=? ORDER BY id DESC",(uid,)).fetchall()
+        details=profiles.get_details(self.db,uid,u["role"])
+        fields=profiles.fields_for(u["role"])
+        detail_rows=''.join(f'<dt>{esc(fields[k][0])}</dt><dd>{esc(v)}</dd>' for k,v in details.items())
+        work=''.join(self.project_card(row) for row in projects) or '<p class="own-profile-empty">Добавь свою первую тестовую серию, чтобы показать стиль работы.</p>'
+        pricing=''.join(self.service_card(row) for row in services) or '<p class="own-profile-empty">Услуги пока не добавлены. Можно указать отдельные форматы съемки и стоимость.</p>'
+        return f"""
+        <div class="own-profile">
+          <section class="pilot-panel own-profile-hero" id="profile-basics">
+            <div class="own-profile-media">{media}<a class="pilot-secondary" href="/portfolio">Настроить обложку</a></div>
+            <div class="own-profile-identity">
+              <span class="own-profile-kicker">ЛИЧНАЯ СТРАНИЦА · ТЕСТОВЫЙ РЕЖИМ</span>
+              <h2>{esc(u["name"])}</h2>
+              <p class="own-profile-role">{esc(u["role"])} · {esc(u["city"] or "Город не указан")}</p>
+              <div class="pilot-profile-tags"><span class="tag">{esc(rate)}</span>{tfp}</div>
+              <p class="own-profile-specialty">{esc(u["specialties"] or "Специализация пока не указана")}</p>
+              <p class="pilot-text">{esc(u["bio"] or "Расскажи о себе, своем стиле и проектах.")}</p>
+              <div class="own-profile-actions"><a class="primary" href="/profile/edit">Редактировать профиль</a><a class="pilot-secondary" href="/calendar#availability">Моя доступность</a></div>
+            </div>
+          </section>
+          <div class="own-profile-overview"><div>
+            <section class="pilot-panel own-profile-section"><div class="own-profile-heading"><h2>Портфолио и снепы <small>{len(projects)}</small></h2><a class="pilot-secondary" href="/portfolio">Управлять</a></div><div class="own-profile-work">{work}</div></section>
+            <section class="pilot-panel own-profile-section"><div class="own-profile-heading"><h2>Услуги и цены <small>{len(services)}</small></h2><a class="pilot-secondary" href="/services">Управлять</a></div><div class="own-profile-work">{pricing}</div></section>
+          </div><div class="own-profile-side">
+            <section class="pilot-panel own-profile-section" id="professional-details"><div class="own-profile-heading"><h2>Профессиональные параметры</h2><a class="pilot-secondary" href="/profile/edit#professional-details">Изменить</a></div>{('<dl class="pilot-terms">'+detail_rows+'</dl>') if detail_rows else '<p class="own-profile-empty">Заполни параметры своей профессии.</p>'}</section>
+            {settings_views.public_links(self.db,uid,uid)}
+            <section class="pilot-panel own-profile-section"><h2>Управление</h2><div class="own-profile-actions"><a class="pilot-secondary" href="/settings">Настройки</a><a class="pilot-secondary" href="/locations/mine">Мои локации</a></div></section>
+          </div></div>
+          {self.received_reviews(uid)}
+          <details class="own-profile-guidance"><summary>Подсказки по заполнению профиля</summary>{design.profile_checklist(self.db,u)}</details>
+        </div>"""
+
+    def own_profile_edit(self):
+        u=self.user
+        profile=(field("name","Псевдоним",u["name"],required=True,limit=80)
+                 +select("role","Профессия",[(r,r) for r in ROLES],u["role"])
+                 +field("city","Город",u["city"],limit=100)
+                 +field("specialties","Жанры и специализация",u["specialties"],limit=200)
+                 +field("bio","О себе",u["bio"],"textarea",limit=2000)
+                 +field("rate","Стоимость в ₽/час",u["rate"] if u["rate"] is not None else "",limit=9)
+                 +f'<label><input type="checkbox" name="tfp" value="1"{" checked" if u["tfp"] else ""}> Готовность к TFP</label>')
+        details=profiles.get_details(self.db,u["id"],u["role"])
+        detail_form=f'<input type="hidden" name="details_role" value="{esc(u["role"])}">'+''.join(field("detail_"+k,label,details.get(k,""),limit=limit) for k,(label,limit,bounds) in profiles.fields_for(u["role"]).items())
+        return ('<div class="own-profile"><p><a class="pilot-secondary" href="/profile">← Вернуться к профилю</a></p>'
+                '<section class="pilot-panel" id="profile-basics"><h2>Основная информация</h2>'+self.form("/profile",profile)+'</section>'
+                '<section class="pilot-panel" id="professional-details"><h2>Профессиональные параметры</h2><p>Параметры сохраняются отдельно для каждой профессии. Если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</section>'
+                '<section class="pilot-panel"><h2>Фото и работы</h2><div class="own-profile-actions"><a class="pilot-secondary" href="/portfolio">Портфолио, снепы и обложка</a><a class="pilot-secondary" href="/services">Услуги и цены</a></div></section></div>')
+
     def professional_show(self,p):
         details=profiles.get_details(self.db,p["id"],p["role"])
         detail_rows=''.join(f'<dt>{esc(profiles.fields_for(p["role"])[k][0])}</dt><dd>{esc(v)}</dd>' for k,v in details.items())
@@ -123,8 +181,10 @@ class ProfileViews:
             self.redirect("/portfolio")
             return True
         if path=="/profile/details":
+            if f.get("details_role",self.user["role"])!=self.user["role"]:
+                raise Problem(409,"Профессия изменилась. Обнови профиль перед сохранением параметров.")
             d=profiles.validate_details(self.user["role"],f)
-            self.db.execute("INSERT INTO professional_details VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET role=excluded.role,fields=excluded.fields",(uid,self.user["role"],json.dumps(d,ensure_ascii=False)))
+            self.db.execute("INSERT INTO professional_details VALUES (?,?,?) ON CONFLICT(user_id,role) DO UPDATE SET fields=excluded.fields",(uid,self.user["role"],json.dumps(d,ensure_ascii=False)))
             self.db.commit()
             self.redirect("/profile")
             return True

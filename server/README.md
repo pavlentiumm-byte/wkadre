@@ -317,3 +317,7 @@ The static public preview uses only generated synthetic read-only screens. Its r
 
 
 The editorial section uses a curated, dated allowlist in `server/editorial.py` (three original-source items checked 2026-12-28). Expired entries are hidden, including from the static preview. No third-party embeds, tracking scripts, automated scraping, paid promotions or real ads. A scheduled editorial workflow can replace the verified list when publishing on a production server.
+
+See [the December UX/QA regression report](../docs/QA-UX-2026-12-28.md) for verified issues, remediation and test coverage; additional browser scripts run as:
+- `CHROMIUM_PATH=/path/to/chromium node tests/notifications-browser.cjs`
+- `CHROMIUM_PATH=/path/to/chromium node tests/workspace-preview.cjs /path/to/generated-preview.html`

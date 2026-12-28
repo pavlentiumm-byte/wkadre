@@ -19,7 +19,7 @@ from tests.test_pilot import Client
 
 ROOT=Path(__file__).resolve().parents[1]
 LABELS={"/settings/history":"История обновлений","/settings?preview_lang=en":"Settings (English, partial)","/settings/history?preview_lang=en":"Update history (English)","/settings":"Настройки","/blocks":"Заблокированные аккаунты","/teams":"Команды","/locations":"Локации","/inspiration":"Вдохновение","/favorites":"Избранное","/collections":"Подборки","/saved-searches":"Сохраненные поиски","/catalog":"Каталог","/castings":"Кастинги"}
-COMMON=("/settings","/settings/history","/blocks","/teams","/locations","/inspiration","/favorites","/collections","/saved-searches")
+COMMON=("/profile/edit","/settings","/settings/history","/blocks","/teams","/locations","/inspiration","/favorites","/collections","/saved-searches")
 EN=("/settings?preview_lang=en","/settings/history?preview_lang=en")
 def enc(v): return urllib.parse.quote(v,safe="~!*'()")
 def canonical(path):
@@ -35,6 +35,40 @@ def render(client,role,route,allowed,images,english=False):
     dom=lx.fromstring(source)
     title=dom.xpath('//title/text()')[0].removesuffix(' - ВКадре')
     body=dom.xpath('//body')[0]
+    # The real app loads authorized notifications on demand. Seed the read-only preview
+    # with this role's synthetic response, then sanitize links/forms like other content.
+    panels=body.xpath('.//*[@data-notification-panel]')
+    if panels:
+        snippet=getattr(client,"preview_notice_markup",None)
+        if snippet is None:
+            code,snippet=client.request("/communication/inbox-panel");assert code==200
+            client.preview_notice_markup=snippet
+        panel=panels[0]
+        for child in list(panel):panel.remove(child)
+        panel.text=None
+        for child in lx.fragments_fromstring(snippet):
+            if isinstance(child,str):panel.text=(panel.text or "")+child
+            else:panel.append(child)
+    # Public artifact cannot imply an authenticated production session.
+    for el in body.xpath('.//*[@class="pilot-account-name"]'):
+        el.text="Тестовый профиль · "+el.text_content()
+    for a in body.xpath('.//a[@href="/app-install"]'):
+        if len(a)==0:a.text="О веб-приложении"
+        else:
+            title_el=a.xpath('.//strong')
+            subtitle=a.xpath('.//small')
+            if title_el:title_el[0].text="О веб-приложении"
+            if subtitle:subtitle[0].text="Установка после запуска"
+
+    if actual=="/app-install":
+        for btn in body.xpath('.//*[@id="pilot-install"]'):
+            btn.drop_tree()
+        note=lx.Element('p',{'class':'pilot-warning'});note.text="Эта публичная тестовая сборка не устанавливается. Установка появится на защищенном сервере."
+        body.xpath('.//main')[0].insert(2,note)
+    if english:
+        for main in body.xpath('.//main'):
+            for child in list(main):
+                if child.tag not in ('header','footer') and child.get('class')!='pilot-warning':child.set('lang','en')
     for warning in body.xpath('.//*[@class="pilot-warning"]'):
         warning.text="Тестовый просмотр · Вымышленные данные · Изменения не сохраняются"
 
@@ -48,6 +82,17 @@ def render(client,role,route,allowed,images,english=False):
     for e in body.xpath('.//a[@href]'):
         u=urllib.parse.urlsplit(urllib.parse.urljoin(client.base+actual,e.get('href')))
         target=u.path+('?' + u.query if u.query else '')
+        if re.fullmatch(r"/people/[0-9]{1,18}/dialog",target) and u.scheme+'://'+u.netloc==client.base:
+            cache=getattr(client,"preview_dialogs",{})
+            if target not in cache:
+                try:
+                    with client.opener.open(client.base+target,timeout=5) as res:
+                        url=urllib.parse.urlsplit(res.geturl())
+                        cache[target]=url.path if url.scheme+'://'+url.netloc==client.base and re.fullmatch(r"/dialogs/[0-9]{1,18}",url.path) else target
+                except Exception:
+                    cache[target]=target
+                client.preview_dialogs=cache
+            target=cache[target]
         if english and target in ("/settings","/settings/history"):
             target+="?preview_lang=en"
         # Exact editorial allowlist. No embeds, fetches or affiliate links.
@@ -57,7 +102,7 @@ def render(client,role,route,allowed,images,english=False):
         if u.scheme+'://'+u.netloc==client.base and canonical(target) in available:
             e.set('href',href_for(role,available[canonical(target)],u.fragment))
         else:
-            e.attrib.pop('href');e.set('aria-disabled','true');e.set('title','Эта ссылка недоступна в демоверсии')
+            e.attrib.pop('href');e.set('aria-disabled','true');e.set('title','Эта ссылка недоступна в тестовом просмотре')
     for img in body.xpath('.//img'):
         src=img.attrib.pop('src','');u=urllib.parse.urlsplit(urllib.parse.urljoin(client.base,src))
         if u.scheme+'://'+u.netloc!=client.base or not u.path.startswith(('/demo/assets/demo/','/portfolio/images/')):
@@ -71,22 +116,27 @@ def render(client,role,route,allowed,images,english=False):
         img.set('data-preview-image',key)
     for f in body.xpath('.//form'):
         action=f.get('action')
-        local="appearance" if actual=="/settings" and action=="/settings/appearance" else "language" if actual=="/settings" and action=="/settings/language" else "readonly"
+        if action=="/logout":
+            f.drop_tree()
+            continue
+        local_filter=f.get('method','').lower()=='get' and urllib.parse.urlsplit(actual).path in ('/catalog','/favorites','/castings','/castings/mine') and 'pilot-filters' in f.get('class','').split()
+        local="filter" if local_filter else "appearance" if actual=="/settings" and action=="/settings/appearance" else "language" if actual=="/settings" and action=="/settings/language" else "readonly"
         for inp in f.xpath('.//input[@type="hidden"]'):inp.drop_tree()
         for field in f.xpath('.//input|.//select|.//textarea|.//button'):
             if field.tag=='input' and field.get('type')=='password':
                 field.set('type','text');field.attrib.pop('name',None);field.attrib.pop('value',None);field.set('placeholder','Недоступно в превью')
-            if local=="readonly":field.set('disabled','disabled')
+            if local=="readonly" or (local=="filter" and field.tag!="button" and field.get("name") not in ("q","role","city","max_rate","tfp","format")):field.set('disabled','disabled')
             elif field.tag=='button':
-                field.set('type','button');field.text='Apply in demo' if english else 'Применить в демо'
+                field.set('type','button')
+                if local!="filter":field.text='Apply in demo' if english else 'Применить для просмотра'
         cls=f.get('class','');f.attrib.clear();f.tag='div';f.set('class',cls);f.set('role','group');f.set('data-preview-form',local)
         if local!="readonly":
-            note=lx.Element('p',{'class':'pilot-muted'});note.text='Preview only. No account data is stored.' if english else 'Только демонстрация. Изменения в аккаунте не сохраняются.';f.addnext(note)
+            note=lx.Element('p',{'class':'pilot-muted'});note.text=("Поиск по карточкам этого тестового экрана; недоступные фильтры требуют сервера." if local=="filter" else 'Preview only. No account data is stored.' if english else 'Только тестовый просмотр. Изменения не сохраняются.');f.addnext(note)
     for field in body.xpath('.//input|.//select|.//textarea|.//button'):
         if 'data-sidebar-toggle' in field.attrib:
             field.attrib.pop('hidden',None);field.attrib.pop('disabled',None)
         elif 'data-chat-search' in field.attrib or 'data-unread-filter' in field.attrib:field.attrib.pop('disabled',None)
-        elif not field.xpath('ancestor::*[@data-preview-form="appearance" or @data-preview-form="language"]'):field.set('disabled','disabled')
+        elif not field.xpath('ancestor::*[@data-preview-form="appearance" or @data-preview-form="language" or @data-preview-form="filter"]'):field.set('disabled','disabled')
     markup=''.join(lx.tostring(x,encoding='unicode',method='html') for x in body)
     assert '<form' not in markup and 'name="csrf"' not in markup and 'type="password"' not in markup
     return {'title':title,'html':markup}
@@ -124,7 +174,7 @@ const details=document.getElementById('pv-settings'),counter=document.getElement
 if(!new URLSearchParams(location.search).has('qa'))document.getElementById('preview-controls').hidden=true;
 const title=document.getElementById('pv-settings-label');
 let shown=[],activeRole='photo',activePage='/',collapsed=false;
-const language={};
+const language={};const scrollPositions=new Map();let lastHash=location.hash;history.scrollRestoration='manual';
 const total=Object.values(data.roles).reduce((n,r)=>n+Object.keys(r.pages).length,0);
 const url=(role,route,anchor='')=>'#'+role+'|'+encodeURIComponent(route)+(anchor?'|'+encodeURIComponent(anchor):'');
 const add=(el,v,l)=>{const o=document.createElement('option');o.value=v;o.textContent=l;el.append(o)};
@@ -144,7 +194,7 @@ function decode(){
 function refreshTheme(){
  theme.textContent=document.documentElement.dataset.theme==='dark'?'Светлая тема':'Темная тема';
  const f=document.querySelector('[data-preview-form="appearance"]');
- if(f){f.querySelector('[name=palette]').value=document.documentElement.dataset.palette;f.querySelector('[name=theme]').value=document.documentElement.dataset.theme}
+ if(f){for(const name of ['palette','theme']){const field=f.querySelector('select[name='+name+']');if(field)field.value=document.documentElement.dataset[name];else for(const radio of f.querySelectorAll('input[name='+name+']'))radio.checked=radio.value===document.documentElement.dataset[name];}}
 }
 function setSidebar(){
  document.documentElement.dataset.sidebar=collapsed?'collapsed':'expanded';
@@ -153,7 +203,7 @@ function setSidebar(){
 }
 function render(){
  const [role,route,anchor]=decode();
- if(shown.length&&role===activeRole&&route===activePage){if(anchor)document.getElementById(anchor)?.scrollIntoView();return;}
+ if(shown.length&&role===activeRole&&route===activePage){if(!anchor&&scrollPositions.has(location.hash))window.scrollTo(0,scrollPositions.get(location.hash));if(anchor){const target=document.getElementById(anchor);if(target){if(!target.hasAttribute('tabindex'))target.setAttribute('tabindex','-1');target.focus({preventScroll:true});target.scrollIntoView();}}return;}
  activeRole=role;activePage=route;roleSelect.value=role;pageSelect.replaceChildren();
  const pages=data.roles[role].pages;
  for(const [path,p] of Object.entries(pages))add(pageSelect,path,p.label);
@@ -167,13 +217,31 @@ function render(){
  const toggle=document.querySelector('[data-sidebar-toggle]');
  if(toggle)toggle.addEventListener('click',()=>{collapsed=!collapsed;setSidebar()});setSidebar();
  const form=document.querySelector('[data-preview-form="appearance"]');
- if(form)form.querySelector('button').addEventListener('click',()=>{const p=form.querySelector('[name=palette]').value,t=form.querySelector('[name=theme]').value;document.documentElement.dataset.palette=p;document.documentElement.dataset.theme=t;palette.value=p;refreshTheme()});
+ if(form)form.querySelector('button').addEventListener('click',()=>{const p=form.querySelector('[name=palette]:checked')?.value||form.querySelector('select[name=palette]')?.value,t=form.querySelector('[name=theme]:checked')?.value||form.querySelector('select[name=theme]')?.value;document.documentElement.dataset.palette=p;document.documentElement.dataset.theme=t;palette.value=p;refreshTheme()});
  const lng=document.querySelector('[data-preview-form="language"]');
  if(lng)lng.querySelector('button').addEventListener('click',()=>{const v=lng.querySelector('[name=language]:checked')?.value||lng.querySelector('select[name=language]')?.value||'ru';language[role]=v;location.hash=url(role,v==='en'?'/settings?preview_lang=en':'/settings')});
  const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  for(const item of document.querySelectorAll('[data-editorial-until]'))if(item.dataset.editorialUntil<date)item.remove();
  const editorial=document.querySelector('.pilot-editorial-list');
  if(editorial&&!editorial.children.length){const empty=document.createElement('p');empty.className='pilot-home-empty';empty.textContent='Новых проверенных материалов пока нет.';editorial.append(empty)}
+ const localFilter=document.querySelector('[data-preview-form="filter"]');
+ if(localFilter){
+   const fields=name=>localFilter.querySelector('[name="'+name+'"]');
+   const norm=x=>(x||'').trim().toLocaleLowerCase('ru');
+   const cards=[...document.querySelectorAll('.pilot-person,.pilot-casting-card')];
+   const list=cards[0]?.parentElement;
+   let empty=null;
+   if(list){empty=document.createElement('p');empty.className='empty';empty.hidden=true;empty.textContent='По этому запросу нет карточек.';list.append(empty);}
+   const apply=()=>{let n=0;for(const card of cards){
+      const q=norm(fields('q')?.value),city=norm(fields('city')?.value),role=fields('role')?.value||'',fmt=fields('format')?.value||'',rate=fields('max_rate')?.value.trim()||'';
+      const roleMatch=!role||card.dataset.filterRole===role||(card.dataset.filterRoles||'').split('|').includes(role);
+      const rateMatch=!rate||(card.dataset.filterRate!==undefined&&card.dataset.filterRate!==''&&Number.isFinite(Number(rate))&&Number(card.dataset.filterRate)<=Number(rate));
+      card.hidden=!(norm(card.textContent).includes(q)&&norm(card.dataset.filterCity).includes(city)&&roleMatch&&(!fmt||card.dataset.filterFormat===fmt)&&rateMatch&&(!fields('tfp')?.checked||card.dataset.filterTfp==='1'));
+      if(!card.hidden)n++;
+   }if(empty)empty.hidden=n!==0;const count=document.querySelector('main .results');if(count)count.textContent='Найдено: '+n;};
+   localFilter.querySelector('button').addEventListener('click',apply);
+   localFilter.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();apply();}});
+ }
  const chatTools=document.querySelector('[data-chat-tools]');
  if(chatTools){
    chatTools.hidden=false;
@@ -183,16 +251,17 @@ function render(){
  }
  const chatLog=document.querySelector('[data-chat-log]');if(chatLog)chatLog.scrollTop=chatLog.scrollHeight;
  refreshTheme();
- requestAnimationFrame(()=>{if(anchor)document.getElementById(anchor)?.scrollIntoView();else window.scrollTo(0,0)});
+ requestAnimationFrame(()=>{const target=anchor?document.getElementById(anchor):document.getElementById('main-content');if(target){if(!target.hasAttribute('tabindex'))target.setAttribute('tabindex','-1');target.focus({preventScroll:true});if(anchor)target.scrollIntoView();else window.scrollTo(0,scrollPositions.get(location.hash)||0);}});
 }
 roleSelect.addEventListener('change',()=>{const r=roleSelect.value;location.hash=url(r,Object.hasOwn(data.roles[r].pages,activePage)?activePage:'/');details.open=false});
 pageSelect.addEventListener('change',()=>{const p=pageSelect.value;if(p==='/settings'||p==='/settings/history')language[activeRole]='ru';location.hash=url(activeRole,p);details.open=false});
 palette.addEventListener('change',()=>{document.documentElement.dataset.palette=palette.value;refreshTheme()});
 theme.addEventListener('click',()=>{document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';refreshTheme()});
-document.addEventListener('pointerdown',e=>{for(const menu of document.querySelectorAll('.pilot-account-menu[open],.pilot-more[open]'))if(!menu.contains(e.target))menu.open=false});
-document.addEventListener('keydown',e=>{if(e.key==='Escape')for(const menu of document.querySelectorAll('.pilot-account-menu[open],.pilot-more[open]')){menu.open=false;menu.querySelector('summary')?.focus()}});
+document.addEventListener('toggle',e=>{const sel='.pilot-account-menu,.pilot-more,.pilot-notification-menu,.pilot-dialog-more';if(e.target.matches?.(sel)&&e.target.open)for(const other of document.querySelectorAll(sel))if(other!==e.target)other.open=false},true);
+document.addEventListener('pointerdown',e=>{for(const menu of document.querySelectorAll('.pilot-account-menu[open],.pilot-more[open],.pilot-notification-menu[open],.pilot-dialog-more[open]'))if(!menu.contains(e.target))menu.open=false});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')for(const menu of document.querySelectorAll('.pilot-account-menu[open],.pilot-more[open],.pilot-notification-menu[open],.pilot-dialog-more[open]')){menu.open=false;menu.querySelector('summary')?.focus()}});
 document.addEventListener('submit',e=>e.preventDefault(),true);
-window.addEventListener('hashchange',render);render();
+window.addEventListener('hashchange',()=>{scrollPositions.set(lastHash,window.scrollY);lastHash=location.hash;render();});render();
 })();"""
 
 def main():
@@ -223,6 +292,12 @@ def main():
                     h=a.get('href')
                     if h.startswith(('/catalog?','/castings?','/dialogs/')) and canonical(h) not in known:
                         routes.append(h);known.add(canonical(h))
+                from server.calendar_grid import _month_url,_shift
+                from server.pilot_clock import pilot_today
+                first=pilot_today().replace(day=1)
+                for offset in (-1,0,1,2):
+                    route=_month_url(_shift(first,offset))
+                    if route not in routes:routes.append(route)
                 allowed=routes+list(EN);pages={}
                 for route in routes:
                     data=render(client,role,route,allowed,result['images'])
@@ -235,7 +310,7 @@ def main():
                 print(role,len(pages))
         finally:
             server.shutdown();server.server_close();thread.join()
-    css="\n".join((ROOT/p).read_text() for p in ("styles.css","server/pilot.css","server/pilot-design.css","server/pilot-polish.css"))+PREVIEW_CSS
+    css="\n".join((ROOT/p).read_text() for p in ("styles.css","server/pilot.css","server/pilot-design.css","server/pilot-polish.css","server/pilot-profile-polish.css","server/pilot-calendar-polish.css"))+PREVIEW_CSS
     for asset in ("pilot-contours.svg","pilot-chat-contours.svg"):
         encoded=base64.b64encode((ROOT/"server"/asset).read_bytes()).decode()
         css=css.replace("/"+asset,"data:image/svg+xml;base64,"+encoded)

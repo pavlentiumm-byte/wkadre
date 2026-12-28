@@ -4,6 +4,7 @@ import time
 import json
 from datetime import datetime
 from server.pilot_clock import MSK
+from urllib.parse import parse_qs, urlsplit
 from server import communication as com, profiles
 from server.common import Problem, esc, field, select
 
@@ -56,8 +57,30 @@ class CommunicationViews:
             '<div class="pilot-dialog-tools" data-chat-tools hidden><label class="sr-only" for="dialog-search">Поиск диалогов</label><input id="dialog-search" data-chat-search type="search" placeholder="Поиск по имени" autocomplete="off"><button type="button" class="pilot-secondary" data-unread-filter aria-pressed="false">Непрочитанные</button></div>'
             '<div class="pilot-dialog-rows" data-dialog-rows>'+("".join(items) or '<p class="pilot-dialog-empty">Пока нет диалогов. Открой профиль специалиста и напиши ему.</p>')+'</div><p data-no-dialogs hidden class="pilot-dialog-empty">Нет подходящих диалогов.</p></section>')
 
+    def notification_panel(self,full=False):
+        from server import design, navigation
+        uid=self.user["id"]
+        rows=self.db.execute("""SELECT n.*,u.name actor_name FROM notifications n JOIN users u ON u.id=n.actor
+          WHERE recipient=? ORDER BY id DESC LIMIT ?""",(uid,100 if full else 8)).fetchall()
+        pending=design.next_actions(self.db,self.user,limit=100 if full else 4)
+        actions="".join(f'<a class="pilot-notice-task" href="{esc(path)}"><span>{esc(kind)}</span><strong>{esc(title)}</strong><small>{esc(cta)}</small></a>' for kind,title,cta,path in pending)
+        attention='<section class="pilot-notice-attention"><h3>Требует внимания</h3>'+actions+'</section>' if actions else ""
+        count=self.db.execute("SELECT COUNT(*) FROM notifications WHERE recipient=? AND read_at IS NULL",(uid,)).fetchone()[0]
+        all_read=self.form("/notifications/read-all","","Прочитать все") if count else ""
+        notices=[]
+        for r in rows:
+            unread=r["read_at"] is None
+            kind={"dialog_message":"/dialogs","shoot_invite":"/shoots","team_invite":"/teams"}.get(r["category"],"notifications")
+            title=esc(r["label"])
+            read=self.form(f'/notifications/{r["id"]}/read',"","Отметить прочитанным") if unread else ""
+            notices.append(f'<article class="pilot-notice-row{" pilot-notice-new" if unread else ""}"><a href="{esc(r["path"])}" class="pilot-notice-link"><span class="pilot-notice-icon">{navigation.icon(kind)}</span><span class="pilot-notice-copy"><strong>{title}</strong><small>{esc(r["actor_name"])}</small><time>{esc(self.message_time(r["created_at"]))}</time></span>'+('<span class="pilot-notice-dot" aria-label="Новое"></span>' if unread else '')+'</a>'+read+'</article>')
+        return '<div class="pilot-notice-header"><h2>Уведомления</h2>'+all_read+'</div>'+attention+'<div class="pilot-notice-list" data-notice-list>'+("".join(notices) or '<p class="pilot-notice-empty">Пока нет уведомлений.</p>')+'</div>'+('' if full else '<a class="pilot-notice-all" href="/notifications">История уведомлений</a>')
+
     def communication_get(self,path):
         uid=self.user["id"]
+        if path=="/communication/inbox-panel":
+            self.send_content(200,self.notification_panel(),"text/html; charset=utf-8")
+            return True
         if path=="/communication/inbox-state":
             n=self.db.execute("SELECT COUNT(*) FROM notifications WHERE recipient=? AND read_at IS NULL",(uid,)).fetchone()[0]
             self.send_content(200,json.dumps({"messages":com.unread_messages(self.db,uid),"notifications":n}),"application/json; charset=utf-8")
@@ -79,8 +102,16 @@ class CommunicationViews:
             return True
         if match:=re.fullmatch(r"/dialogs/([0-9]{1,18})",path):
             d=self.dialog(int(match[1]))
-            rows=self.db.execute("""SELECT m.*,u.name FROM dialog_messages m JOIN users u ON u.id=m.sender
-                WHERE dialog_id=? ORDER BY m.id DESC LIMIT 100""",(d["id"],)).fetchall()
+            raw_before=parse_qs(urlsplit(self.path).query,keep_blank_values=True).get("before",[""])[-1]
+            if raw_before and (not re.fullmatch(r"[0-9]{1,18}",raw_before) or int(raw_before)<1):
+                raise Problem(400,"Некорректная страница переписки.")
+            before=int(raw_before) if raw_before else 2**63-1
+            batch=self.db.execute("""SELECT m.*,u.name FROM dialog_messages m JOIN users u ON u.id=m.sender
+                WHERE dialog_id=? AND m.id<? ORDER BY m.id DESC LIMIT 101""",(d["id"],before)).fetchall()
+            rows=batch[:100]
+            older=f'<a class="pilot-secondary" href="/dialogs/{d["id"]}?before={rows[-1]["id"]}">Загрузить предыдущие сообщения</a>' if len(batch)>100 else ""
+            latest=f'<a class="pilot-secondary" href="/dialogs/{d["id"]}">К последним сообщениям</a>' if raw_before else ""
+            paging='<div class="pilot-chat-pagination">'+older+latest+'</div>' if older or latest else ""
             bubbles=[]
             for m in reversed(rows):
                 own=m["sender"]==uid
@@ -88,19 +119,18 @@ class CommunicationViews:
                 bubbles.append(f'<div class="pilot-message{" pilot-own-message" if own else ""}" data-message-id="{m["id"]}"><p>{esc(m["body"])}</p><div class="pilot-message-meta"><time>{esc(self.message_time(m["created_at"]))}</time>{receipt}</div></div>')
             allowed=not com.blocked(self.db,uid,d["peer_id"])
             composer=self.form(f'/dialogs/{d["id"]}/message',field("body","Сообщение",kind="textarea",required=True,limit=2000),"Отправить") if allowed else "<p>Новые сообщения недоступны из-за блокировки. История сохранена.</p>"
-            last_incoming=max((m["id"] for m in rows if m["sender"]!=uid),default=0)
+            incoming=[m["id"] for m in rows if m["sender"]!=uid]
             unread=any(m["sender"]!=uid and m["read_at"] is None for m in rows)
-            marks=self.form(f'/dialogs/{d["id"]}/read',f'<input type="hidden" name="through" value="{last_incoming}">',"Отметить прочитанным") if unread else ""
+            cursor=f'<input type="hidden" name="return_before" value="{before}">' if raw_before else ""
+            marks=self.form(f'/dialogs/{d["id"]}/read',f'<input type="hidden" name="from_id" value="{min(incoming,default=0)}"><input type="hidden" name="through" value="{max(incoming,default=0)}">'+cursor,"Отметить прочитанным") if unread else ""
             peer=self.contact(d["peer_id"])
             report=f'<details class="pilot-dialog-more"><summary aria-label="Действия с диалогом">•••</summary><div><a class="pilot-secondary" href="/people/{d["peer_id"]}">Профиль</a><a class="pilot-secondary" href="/people/{d["peer_id"]}/report">Пожаловаться</a></div></details>'
             listing=self.dialog_list(self.dialog_rows(uid),uid,d["id"])
             header=f'<div class="pilot-dialog-header"><a href="/dialogs" class="pilot-dialog-back" aria-label="К диалогам">‹</a>{self.avatar(peer["name"])}<div class="pilot-dialog-identity"><h1>{esc(peer["name"])}</h1><p>{esc(peer["role"])}</p></div>{report}</div>'
-            self.page(d["peer_name"],f'<div class="pilot-messenger pilot-messenger-active">{listing}<section class="pilot-thread" aria-label="Переписка">{header}<div class="pilot-thread-log" data-chat-log>{"".join(bubbles) or "<p>Пока нет сообщений.</p>"}</div><div class="pilot-thread-read" data-chat-read>{marks}</div><div class="pilot-thread-composer">{composer}</div></section></div>')
+            self.page(d["peer_name"],f'<div class="pilot-messenger pilot-messenger-active">{listing}<section class="pilot-thread" aria-label="Переписка">{header}<div class="pilot-thread-log" data-chat-log>{paging}{"".join(bubbles) or "<p>Пока нет сообщений.</p>"}</div><div class="pilot-thread-read" data-chat-read>{marks}</div><div class="pilot-thread-composer">{composer}</div></section></div>')
             return True
         if path=="/notifications":
-            rows=self.db.execute("SELECT n.*,u.name actor_name FROM notifications n JOIN users u ON u.id=n.actor WHERE recipient=? ORDER BY id DESC LIMIT 100",(uid,)).fetchall()
-            cards=''.join(f'<article class="pilot-panel"><span class="tag">{"Новое" if r["read_at"] is None else "Прочитано"}</span><p>{esc(r["actor_name"])} · {esc(r["label"])}</p><a class="pilot-secondary" href="{esc(r["path"])}">Открыть</a>'+ (self.form(f'/notifications/{r["id"]}/read',"","Отметить прочитанным") if r["read_at"] is None else "")+'</article>' for r in rows)
-            self.page("Уведомления",self.form("/notifications/read-all","","Отметить все прочитанными")+'<div class="pilot-list">'+(cards or "<p>Пока нет уведомлений.</p>")+'</div>')
+            self.page("Уведомления",'<section class="pilot-notice-full">'+self.notification_panel(full=True)+'</section>')
             return True
         if path=="/blocks":
             rows=self.db.execute("SELECT u.id,u.name FROM blocked_users b JOIN users u ON u.id=b.blocked WHERE b.blocker=? ORDER BY b.created_at DESC",(uid,)).fetchall()
@@ -166,13 +196,17 @@ class CommunicationViews:
                 # Only messages actually shown in that conversation can be acknowledged.
                 known=self.db.execute("SELECT COALESCE(MAX(id),0) FROM dialog_messages WHERE dialog_id=? AND sender!=?",(d["id"],uid)).fetchone()[0]
                 raw=f.get("through",str(known))
-                if not raw.isdigit() or len(raw)>18 or int(raw)>known:
+                lo=f.get("from_id","0")
+                back=f.get("return_before","")
+                if not re.fullmatch(r"[0-9]{1,18}",raw) or not re.fullmatch(r"[0-9]{1,18}",lo) or int(lo)>int(raw) or int(raw)>known or (back and (not re.fullmatch(r"[0-9]{1,18}",back) or int(back)<=int(raw))):
                     raise Problem(400,"Некорректная отметка прочтения.")
-                self.db.execute("UPDATE dialog_messages SET read_at=? WHERE dialog_id=? AND sender!=? AND id<=? AND read_at IS NULL",(now,d["id"],uid,int(raw)))
-                if int(raw)==known:
+                self.db.execute("UPDATE dialog_messages SET read_at=? WHERE dialog_id=? AND sender!=? AND id BETWEEN ? AND ? AND read_at IS NULL",(now,d["id"],uid,int(lo),int(raw)))
+                if not self.db.execute("SELECT 1 FROM dialog_messages WHERE dialog_id=? AND sender!=? AND read_at IS NULL",(d["id"],uid)).fetchone():
                     self.db.execute("UPDATE notifications SET read_at=? WHERE recipient=? AND path=? AND read_at IS NULL",(now,uid,f'/dialogs/{d["id"]}'))
             self.db.commit()
-            self.redirect(f'/dialogs/{d["id"]}')
+            destination=f'/dialogs/{d["id"]}'
+            if match[2]=="read" and f.get("return_before"):destination+="?before="+f["return_before"]
+            self.redirect(destination)
             return True
         if path=="/notifications/read-all" or (match:=re.fullmatch(r"/notifications/([0-9]{1,18})/read",path)):
             now=int(time.time())

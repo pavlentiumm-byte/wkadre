@@ -14,8 +14,8 @@ MAX_USER_BYTES = 15 * 1024 * 1024
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS professional_details (
- user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
- role TEXT NOT NULL, fields TEXT NOT NULL
+ user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ role TEXT NOT NULL, fields TEXT NOT NULL, PRIMARY KEY(user_id,role)
 );
 CREATE TABLE IF NOT EXISTS services (
  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -37,6 +37,20 @@ CREATE TABLE IF NOT EXISTS profile_covers(
  image_id INTEGER REFERENCES portfolio_images(id) ON DELETE SET NULL
 );
 """
+
+def migrate(db):
+    """Preserve existing professional data; allow separate fields per role."""
+    columns=db.execute("PRAGMA table_info(professional_details)").fetchall()
+    if next((c["pk"] for c in columns if c["name"]=="role"),0):
+        return
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("ALTER TABLE professional_details RENAME TO professional_details_legacy")
+    db.execute("""CREATE TABLE professional_details (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL, fields TEXT NOT NULL, PRIMARY KEY(user_id,role))""")
+    db.execute("INSERT INTO professional_details SELECT user_id,role,fields FROM professional_details_legacy")
+    db.execute("DROP TABLE professional_details_legacy")
+    db.commit()
 
 # Each field: (label, max length, optional inclusive numeric bounds).
 COMMON = {"experience": ("Опыт, лет", 2, (0, 60)), "travel": ("Выезд и командировки", 100, None)}
@@ -82,7 +96,7 @@ def validate_details(role, form):
     return result
 
 def get_details(db, user_id, role):
-    row=db.execute("SELECT fields,role FROM professional_details WHERE user_id=?",(user_id,)).fetchone()
+    row=db.execute("SELECT fields,role FROM professional_details WHERE user_id=? AND role=?",(user_id,role)).fetchone()
     if not row or row["role"]!=role:
         return {}
     values=json.loads(row["fields"])

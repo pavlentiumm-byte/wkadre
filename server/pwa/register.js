@@ -31,7 +31,7 @@
         try{localStorage.setItem('wkadre.sidebar.collapsed',collapsed?'1':'0');}catch(_error){}
       });
     }
-    const disclosures=[...document.querySelectorAll('.pilot-account-menu,.pilot-more')];
+    const disclosures=[...document.querySelectorAll('.pilot-account-menu,.pilot-more,.pilot-notification-menu,.pilot-dialog-more')];
     for(const menu of disclosures)menu.addEventListener('toggle',()=>{
       if(menu.open)for(const other of disclosures)if(other!==menu)other.open=false;
     });
@@ -99,7 +99,7 @@
       try{
         const list=document.querySelector('[data-dialog-rows]');
         if(list){
-          const res=await fetch(location.pathname,{cache:'no-store',credentials:'same-origin'});
+          const res=await fetch(location.pathname+location.search,{cache:'no-store',credentials:'same-origin'});
           if(res.ok&&!res.redirected&&focused()){
             const page=new DOMParser().parseFromString(await res.text(),'text/html');
             const bottom=nearBottom();
@@ -138,5 +138,46 @@
     document.addEventListener('visibilitychange',refresh);
     log?.addEventListener('scroll',()=>{if(nearBottom()&&document.querySelector('[data-chat-read] form'))void refresh();},{passive:true});
     setInterval(refresh,12000);
+  });
+})();
+
+(() => {
+  document.addEventListener('DOMContentLoaded',()=>{
+    const menu=document.querySelector('.pilot-notification-menu'), panel=menu?.querySelector('[data-notification-panel]');
+    if(!menu||!panel)return;
+    const summary=menu.querySelector('summary');
+    let refreshing=false,submitting=false;
+    const refresh=async()=>{
+      if(refreshing||submitting||!menu.open||document.visibilityState!=='visible')return;
+      refreshing=true;
+      try{
+        const res=await fetch('/communication/inbox-panel',{credentials:'same-origin',cache:'no-store'});
+        if(!res.ok||res.redirected)return;
+        const fragment=new DOMParser().parseFromString(await res.text(),'text/html').body;
+        if(!fragment.querySelector('.pilot-notice-header'))return;
+        if(menu.open&&!submitting&&panel.innerHTML!==fragment.innerHTML){const old=panel.scrollTop;const focus=panel.contains(document.activeElement);panel.replaceChildren(...fragment.childNodes);panel.scrollTop=old;if(focus)summary.focus({preventScroll:true});}
+      }catch(_err){/* retain last server-confirmed panel */}finally{refreshing=false;}
+    };
+    menu.addEventListener('toggle',()=>{if(menu.open)void refresh();});
+    panel.addEventListener('submit',async e=>{
+      const form=e.target;
+      if(!(form instanceof HTMLFormElement)||!form.action.startsWith(location.origin+'/notifications/'))return;
+      e.preventDefault();
+      if(submitting)return;submitting=true;
+      const button=form.querySelector('button');if(button)button.disabled=true;
+      try{
+        const res=await fetch(form.action,{method:'POST',credentials:'same-origin',body:new URLSearchParams(new FormData(form)),cache:'no-store'});
+        if(!res.ok)throw Error('not confirmed');
+        const state=await fetch('/communication/inbox-state',{credentials:'same-origin',cache:'no-store'});
+        if(state.ok&&state.headers.get('content-type')?.includes('application/json')){
+          const {notifications:n}=await state.json();
+          if(Number.isInteger(n)){summary.setAttribute('aria-label','Уведомления: '+n);const badge=summary.querySelector('.pilot-notification-count');
+            if(n<=0)badge?.remove();else if(badge)badge.textContent=n>99?'99+':String(n);
+          }
+        }
+      }catch(_err){if(button)button.disabled=false;const note=document.createElement('p');note.className='pilot-notice-empty';note.textContent='Не удалось подтвердить действие. Попробуй еще раз.';form.append(note);}
+      finally{submitting=false;void refresh();}
+    });
+    setInterval(refresh,20000);
   });
 })();

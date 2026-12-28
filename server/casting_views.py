@@ -36,7 +36,7 @@ class CastingViews:
         free=castings.open_slots(self.db,c["id"])
         status="Открыт" if castings.open_for_applications(c) else "Закрыт"
         tags=' '.join(f'<span class="tag">{esc(r)}: {n} мест</span>' for r,n in free.items())
-        return f'<article class="pilot-panel"><span class="tag">{status}</span><h2><a href="/castings/{c["id"]}">{esc(t["title"])}</a></h2><p>{esc(t["city"])} · {esc(t["date"])} · {esc(FORMATS[t["format"]])}</p><p>{esc(c["owner_name"])}</p><div class="tags">{tags}</div><p>Отклики до {esc(c["deadline"])}</p><a class="pilot-secondary" href="/castings/{c["id"]}">Открыть кастинг</a></article>'
+        return f'<article class="pilot-panel pilot-casting-card" data-filter-city="{esc(t["city"])}" data-filter-roles="{esc("|".join(r for r,n in free.items() if n>0))}" data-filter-format="{esc(t["format"])}"><span class="tag">{status}</span><h2><a href="/castings/{c["id"]}">{esc(t["title"])}</a></h2><p>{esc(t["city"])} · {esc(t["date"])} · {esc(FORMATS[t["format"]])}</p><p>{esc(c["owner_name"])}</p><div class="tags">{tags}</div><p>Отклики до {esc(c["deadline"])}</p><a class="pilot-secondary" href="/castings/{c["id"]}">Открыть кастинг</a></article>'
 
     def casting_application_label(self,row):
         if row["shoot_id"] and row["shoot_status"] is not None:
@@ -218,7 +218,7 @@ class CastingViews:
         if path=="/castings/new":
             terms,roles,deadline=self.casting_terms(f)
             self.db.execute("BEGIN IMMEDIATE")
-            if self.db.execute("SELECT COUNT(*) FROM castings WHERE owner=? AND status='open'",(uid,)).fetchone()[0]>=20:
+            if self.db.execute("SELECT COUNT(*) FROM castings WHERE owner=? AND status='open' AND deadline>=?",(uid,pilot_today().isoformat())).fetchone()[0]>=20:
                 raise Problem(400,"Можно иметь до 20 открытых объявлений.")
             now=int(time.time())
             cursor=self.db.execute("INSERT INTO castings(owner,terms,deadline,status,created_at,updated_at) VALUES (?,?,?,'open',?,?)",(uid,json.dumps(terms,ensure_ascii=False),deadline,now,now))
@@ -241,6 +241,8 @@ class CastingViews:
                     raise Problem(409,"Кастинг изменился. Обнови страницу.")
                 if action=="edit":
                     terms,roles,deadline=self.casting_terms(f,c["deadline"])
+                    if c["status"]=="open" and c["deadline"]<pilot_today().isoformat()<=deadline and self.db.execute("SELECT COUNT(*) FROM castings WHERE owner=? AND status='open' AND deadline>=?",(uid,pilot_today().isoformat())).fetchone()[0]>=20:
+                        raise Problem(400,"Можно иметь до 20 открытых объявлений.")
                     reserved=castings.reserved(self.db,cid)
                     if any(roles.get(r,0)<n for r,n in reserved.items()):
                         raise Problem(409,"Нельзя убрать места, уже зарезервированные приглашениями.")
@@ -254,6 +256,8 @@ class CastingViews:
                     state=f.get("state","")
                     if state not in ("open","closed") or state==c["status"] or (state=="open" and c["deadline"]<pilot_today().isoformat()):
                         raise Problem(400,"Нельзя изменить статус набора.")
+                    if state=="open" and self.db.execute("SELECT COUNT(*) FROM castings WHERE owner=? AND status='open' AND deadline>=?",(uid,pilot_today().isoformat())).fetchone()[0]>=20:
+                        raise Problem(400,"Можно иметь до 20 открытых объявлений.")
                     self.db.execute("UPDATE castings SET status=?,revision=revision+1,updated_at=? WHERE id=?",(state,now,cid))
             else:
                 if is_owner:

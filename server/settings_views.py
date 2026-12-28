@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from server import communication as com, design
-from server.common import Problem, esc, field, require_user, select
+from server.common import Problem, esc, field, require_user
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS language_preferences (
@@ -131,15 +131,24 @@ class SettingsViews:
             self.page(t("История обновлений","Update history"),'<div lang="'+("en" if en else "ru")+'">'+anchor("/settings",t("Назад к настройкам","Back to settings"))+body+'</div>')
             return True
         prefs=design.appearance(self.db,self.user)
-        appearance=select("palette",t("Палитра","Palette"),[("sage",t("Шалфей","Sage")),("sand",t("Песок","Sand")),("slate",t("Сланец","Slate"))],prefs["palette"])+select("theme",t("Оформление","Theme"),[("light",t("Светлая","Light")),("dark",t("Темная","Dark"))],prefs["theme"])
-        langvalue="en" if en else "ru"
-        langform='<fieldset class="polish-radio-field"><legend>'+esc(t("Язык настроек","Settings language"))+'</legend><div class="polish-radio-options">'+''.join(
-            f'<label class="polish-radio-card"><input type="radio" name="language" value="{code}"'+(' checked' if langvalue==code else '')+f' required><span><strong lang="{code}">{label}</strong><small>{esc(note)}</small></span></label>' for code,label,note in (
-                ("ru","Русский",t("Основной интерфейс","Main interface")),
-                ("en","English",t("Настройки и история","Settings & history"))) )+'</div></fieldset>'
-        appearance_body='<p class="polish-hint">'+esc(t("Цвет и тема сохраняются для твоего аккаунта.","Your theme and palette are saved to your account."))+'</p>'+self.form("/settings/appearance",appearance,t("Сохранить оформление","Save appearance"))
-        language_body='<p class="polish-hint">'+esc(t("English переводит настройки, историю и форму поддержки. Остальной интерфейс пока на русском. Язык данных пользователей не меняется.","English translates settings, release history and support form. Other screens remain in Russian for now; user data is not translated."))+'</p>'+self.form("/settings/language",langform,t("Сохранить язык","Save language"))
-        body='<div class="polish-settings-intro"><span class="polish-setting-kicker">'+esc(t("ТВОЕ ПРОСТРАНСТВО","YOUR SPACE"))+'</span><p>'+esc(t("Настрой ВКадре под себя. Изменения сохраняются только для тебя, кроме явно опубликованных соцсетей.","Make VKadre yours. Changes apply to your account, except social links you explicitly publish."))+'</p></div><div class="polish-settings-grid">'+panel(t("Язык","Language"),language_body)+panel(t("Оформление","Appearance"),appearance_body)+'</div>'
+        def radio_group(name,title,choices,current,style="segment"):
+            options=[]
+            for value,label,visual,lang in choices:
+                checked=' checked' if value==current else ''
+                langattr=f' lang="{esc(lang)}"' if lang else ''
+                options.append(f'<label class="polish-choice"><input type="radio" name="{name}" value="{esc(value)}"{checked} required>'
+                               f'<span class="polish-choice-face">{visual}<span{langattr}>{esc(label)}</span>'
+                               '<span class="polish-choice-mark" aria-hidden="true"></span></span></label>')
+            return f'<fieldset class="polish-choice-field"><legend>{esc(title)}</legend><div class="polish-choices polish-{style}">'+''.join(options)+'</div></fieldset>'
+        colors=[("sage",t("Шалфей","Sage")),("sand",t("Песок","Sand")),("slate",t("Сланец","Slate"))]
+        palette_choices=[(value,label,f'<span class="polish-swatches polish-swatches-{value}" aria-hidden="true"><i></i><i></i><i></i></span>',None) for value,label in colors]
+        theme_choices=[("light",t("Светлая","Light"),'<span class="polish-theme-icon polish-sun" aria-hidden="true"></span>',None),
+                       ("dark",t("Темная","Dark"),'<span class="polish-theme-icon polish-moon" aria-hidden="true"></span>',None)]
+        appearance=radio_group("palette",t("Палитра","Palette"),palette_choices,prefs["palette"],"palette")+radio_group("theme",t("Тема","Theme"),theme_choices,prefs["theme"])
+        langform=radio_group("language",t("Язык настроек","Settings language"),[("ru","Русский","","ru"),("en","English","","en")],"en" if en else "ru")
+        appearance_body='<p class="polish-hint">'+esc(t("Выбери цвет и тему, затем сохрани изменения.","Choose a palette and theme, then save your changes."))+'</p>'+self.form("/settings/appearance",appearance,t("Сохранить оформление","Save appearance"))
+        language_body=self.form("/settings/language",langform+'<p class="polish-hint">'+esc(t("English: настройки, история и поддержка. Остальной интерфейс пока на русском. Данные не переводятся.","English: settings, history and support. Other screens remain in Russian for now; user data is not translated."))+'</p>',t("Сохранить язык","Save language"))
+        body=panel(t("Персонализация","Personalization"),'<div class="polish-preference-grid"><div><h3>'+esc(t("Оформление","Appearance"))+'</h3>'+appearance_body+'</div><div><h3>'+esc(t("Язык","Language"))+'</h3>'+language_body+'</div></div>')
         values=links(self.db,uid)
         social_fields="".join(field(k,(("VK" if k=="vk" else name) if en else name)+" ("+example+")",values.get(k,""),kind="url",limit=1024) for k,(name,example,_) in NETWORKS.items())
         social_fields+='<label><input type="checkbox" name="confirm" value="1" required> '+esc(t("Понимаю: заполненные ссылки увидят другие авторизованные тестовые участники. Использую только вымышленные данные.","I understand: other signed-in pilot participants can see submitted links. I use synthetic data only."))+'</label>'
@@ -148,12 +157,11 @@ class SettingsViews:
         def row(url,title,description):
             return f'<a class="polish-settings-row" href="{esc(url)}"><span><strong>{esc(title)}</strong><small>{esc(description)}</small></span><span aria-hidden="true">→</span></a>'
         body+=disclosure(t("Соцсети","Social media"),t(f"Добавлено ссылок: {len(values)}",f"Links added: {len(values)}"),'<p class="polish-hint">'+esc(t("Очисти поле и сохрани, чтобы убрать ссылку.","Clear a field and save to remove the link."))+'</p>'+self.form("/settings/socials",social_fields,t("Сохранить соцсети","Save social links")))
-        body+='<div class="polish-settings-grid">'+panel(t("Аккаунт и конфиденциальность","Account and privacy"),row("/settings/security",t("Безопасность аккаунта и данные","Account security and data"),t("Пароль, сеансы, код восстановления и экспорт","Password, sessions, recovery code and export"))+row("/blocks",t("Заблокированные аккаунты","Blocked accounts"),t("Управляй списком блокировок","Manage blocked accounts")))
-        body+=panel(t("Уведомления и подписка","Notifications and subscription"),row("/notifications",t("Уведомления","Notifications"),t("Приглашения, отклики и изменения","Invitations, applications and updates"))+row("/plans",t("Идея будущей подписки","Future subscription concept"),t("Платежи пока не подключены.","Payments are not connected.")))+'</div>'
-        body+=panel(t("История обновлений","Update history"),row("/settings/history",t("Посмотреть изменения","View release notes"),t("Серверный пилот и архив исходной версии","Server pilot and original version archive")))
+        body+=disclosure(t("Аккаунт и конфиденциальность","Account and privacy"),t("Безопасность, профиль, доступность","Security, profile and availability"),row("/settings/security",t("Безопасность аккаунта и данные","Account security and data"),t("Пароль, сеансы, код восстановления и экспорт","Password, sessions, recovery code and export"))+row("/blocks",t("Заблокированные аккаунты","Blocked accounts"),t("Управляй списком блокировок","Manage blocked accounts"))+row("/profile/edit",t("Редактировать профиль","Edit profile"),t("Имя, жанры и портфолио","Name, genres and portfolio"))+row("/calendar#availability",t("Моя доступность","My availability"),t("Рабочие даты и часы","Working dates and hours")))
+        body+=disclosure(t("Уведомления и подписка","Notifications and subscription"),t("Уведомления и возможности","Notifications and features"),row("/notifications",t("Уведомления","Notifications"),t("Приглашения, отклики и изменения","Invitations, applications and updates"))+row("/plans",t("Идея будущей подписки","Future subscription concept"),t("Платежи пока не подключены.","Payments are not connected.")))
         support_body='<p class="polish-hint">'+esc(t("Контакты поддержки пока не опубликованы. Скачай обращение и передай его команде самостоятельно. Не указывай пароли, коды восстановления и личные данные.","Support contacts have not been published. Download the request and share it with the team yourself. Do not include passwords, recovery codes or personal information."))+'</p>'+self.form("/settings/support",field("message",t("Описание проблемы","Issue description"),kind="textarea",required=True,limit=4000),t("Скачать обращение","Download support request"))+'<p class="polish-hint">'+esc(t("Файл не отправляется автоматически.","The file is not sent automatically."))+'</p>'
         body+=disclosure(t("Техническая поддержка","Technical support"),t("Скачать описание проблемы","Download an issue description"),support_body)
-        body+=panel(t("О приложении","About the app"),'<p class="polish-hint">'+esc(t("ВКадре · Творческое сообщество · 18+. Рабочий локальный серверный пилот с отдельными тестовыми аккаунтами. Данные хранятся в локальной базе. Это не публичный сервис.","ВКадре · Creative community · 18+. A local server pilot with separate test accounts. Data is stored in a local database. This is not a public service."))+'</p>'+row("/profile",t("Редактировать профиль","Edit profile"),t("Имя, жанры и портфолио","Name, genres and portfolio"))+row("/calendar#availability",t("Моя доступность","My availability"),t("Рабочие даты и часы","Working dates and hours"))+row("/app-install",t("Установить приложение","Install app"),t("Веб-приложение на устройстве","Web app on your device")))
+        body+=disclosure(t("О приложении","About the app"),t("История обновлений и установка","Release history and installation"),'<p class="polish-hint">'+esc(t("ВКадре · Творческое сообщество · 18+. Рабочий локальный серверный пилот с отдельными тестовыми аккаунтами. Данные хранятся в локальной базе. Это не публичный сервис.","ВКадре · Creative community · 18+. A local server pilot with separate test accounts. Data is stored in a local database. This is not a public service."))+'</p>'+row("/settings/history",t("История обновлений","Update history"),t("Серверный пилот и архив исходной версии","Server pilot and original version archive"))+row("/app-install",t("Установить приложение","Install app"),t("Веб-приложение на устройстве","Web app on your device")))
         self.page(t("Настройки","Settings"),'<div class="polish-settings" lang="'+("en" if en else "ru")+'">'+body+'</div>')
         return True
 

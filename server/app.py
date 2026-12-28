@@ -22,7 +22,7 @@ from server.availability import AvailabilityViews
 from server.reviews import ReviewViews
 from server.locations import LocationViews
 from server.inspiration import InspirationViews
-from server import briefs, pwa_support, discovery_views, delivery, project_budget, project_plan, pricing, navigation
+from server import briefs, pwa_support, discovery_views, delivery, project_budget, project_plan, pricing, navigation, calendar_grid
 from server.project_budget import BudgetViews
 from server.delivery import DeliveryViews
 from server.discovery_views import DiscoveryViews
@@ -109,6 +109,7 @@ def init_db(path):
         db.execute("PRAGMA journal_mode = WAL")
         db.executescript(SCHEMA)
         db.executescript(profiles.SCHEMA)
+        profiles.migrate(db)
         db.executescript(castings.SCHEMA)
         castings.migrate(db)
         db.executescript(com.SCHEMA)
@@ -206,7 +207,7 @@ class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, Inspira
         header=navigation.account(user,active,unread,self.form("/logout", "", "Выйти") if user else "")
         self.send_content(status, f'''<!doctype html><html lang="ru" data-palette="{esc(prefs["palette"])}" data-theme="{esc(prefs["theme"])}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 {pwa_support.head()}
-<title>{esc(title)} - ВКадре</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/pilot.css"><link rel="stylesheet" href="/pilot-design.css"><link rel="stylesheet" href="/pilot-polish.css"></head><body>
+<title>{esc(title)} - ВКадре</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/pilot.css"><link rel="stylesheet" href="/pilot-design.css"><link rel="stylesheet" href="/pilot-polish.css"><link rel="stylesheet" href="/pilot-profile-polish.css"><link rel="stylesheet" href="/pilot-calendar-polish.css"></head><body>
 <a class="pilot-skip" href="#main-content">Перейти к содержанию</a>{sidebar}
 <main id="main-content" tabindex="-1"><header><div class="pilot-breadcrumb"><a class="mobile-logo" href="/">ВКадре</a><span>Сообщество / {esc(title)}</span></div><div class="pilot-header">{header}</div></header>
 <div class="pilot-warning">Тестовый режим · Вымышленные данные · МСК (UTC+03)</div>
@@ -221,7 +222,7 @@ class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, Inspira
         if path in ("/pilot-contours.svg","/pilot-chat-contours.svg"):
             self.send_content(200,(ROOT/"server"/path[1:]).read_bytes(),"image/svg+xml")
             return True
-        if path in ("/styles.css", "/pilot.css","/pilot-design.css","/pilot-polish.css"):
+        if path in ("/styles.css", "/pilot.css","/pilot-design.css","/pilot-polish.css","/pilot-profile-polish.css","/pilot-calendar-polish.css"):
             target = ROOT / (("server/"+path[1:]) if path != "/styles.css" else "styles.css")
         elif path == "/demo/":
             target = ROOT / "index.html"
@@ -385,7 +386,7 @@ class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, Inspira
                 portrait=f'<img class="pilot-cover" loading="lazy" src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио">' if cover else f'<div class="pilot-avatar" aria-hidden="true"><span>{esc(p["name"][:1].upper())}</span><small>Без фото</small></div>'
                 extra=f' · {esc(details["height"])} см' if details.get("height") else ''
                 rating=reviews.summary(self.db,p["id"],self.user["id"])
-                rendered.append(f'<article class="card pilot-person">{portrait}<div class="card-info"><a class="person-name" href="/people/{p["id"]}">{esc(p["name"])}</a><p class="location">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}{extra}</p><p>{esc(p["specialties"] or "Специализация не указана")}</p><p>{esc(rate)}'+(' · TFP' if p["tfp"] else '')+f'</p><p class="pilot-review-summary">{esc(rating)}</p>{match_reason}<a class="primary" href="/people/{p["id"]}">Открыть профиль</a><div class="pilot-card-quick"><a class="pilot-secondary" href="/people/{p["id"]}/invite">Съемка</a><a class="pilot-secondary" href="/people/{p["id"]}/collection">В подборку</a></div></div></article>')
+                rendered.append(f'<article class="card pilot-person" data-filter-role="{esc(p["role"])}" data-filter-city="{esc(p["city"])}" data-filter-rate="{p["rate"] if p["rate"] is not None else ""}" data-filter-tfp="{int(p["tfp"])}">{portrait}<div class="card-info"><a class="person-name" href="/people/{p["id"]}">{esc(p["name"])}</a><p class="location">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}{extra}</p><p>{esc(p["specialties"] or "Специализация не указана")}</p><p>{esc(rate)}'+(' · TFP' if p["tfp"] else '')+f'</p><p class="pilot-review-summary">{esc(rating)}</p>{match_reason}<a class="primary" href="/people/{p["id"]}">Открыть профиль</a><div class="pilot-card-quick"><a class="pilot-secondary" href="/people/{p["id"]}/invite">Съемка</a><a class="pilot-secondary" href="/people/{p["id"]}/collection">В подборку</a></div></div></article>')
 
             page_params={k:query[k] for k in (*discovery_views.KEYS,"available_date","available_time","available_duration") if query.get(k)}
             base="/favorites" if path=="/favorites" else "/catalog"
@@ -399,11 +400,10 @@ class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, Inspira
             self.page("Избранное" if path=="/favorites" else "Найди свою команду", '<p><a class="pilot-secondary" href="/collections">Мои подборки</a> <a class="pilot-secondary" href="/saved-searches">Мои поиски</a></p>'+('<p><a class="pilot-secondary" href="/locations/favorites">Избранные локации</a></p>' if path=="/favorites" else '<p><a class="pilot-secondary" href="/locations">Студии и локации</a></p>')+ '<p class="pilot-catalog-intro">Реальные тестовые профили участников. Выбери профессию, город и условия. Поиск по дате показывает лишь явно предложенные часы; совпадение не является бронированием. Рекомендации основаны на городе, профессии, TFP и общих жанрах, а не популярности.</p>'+'<details class="pilot-search-controls" open><summary>Фильтры каталога</summary>'+search+'</details>'+(self.saved_search_panel(query) if path!="/favorites" else "")+f'<p class="results">Найдено: {total}</p><div class="grid">'+("".join(rendered) or '<p class="empty">Пока нет подходящих профилей.</p>')+'</div>'+paging)
             return
         if path == "/profile":
-            u=self.user
-            profile = field("name","Псевдоним",u["name"],required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES],u["role"])+field("city","Город",u["city"],limit=100)+field("specialties","Жанры и специализация",u["specialties"],limit=200)+field("bio","О себе",u["bio"],"textarea",limit=2000)+field("rate","Стоимость в ₽/час",u["rate"] if u["rate"] is not None else "",limit=9)+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if u["tfp"] else ""}> Готовность к TFP</label>'
-            details=profiles.get_details(self.db,u["id"],u["role"])
-            detail_form=''.join(field("detail_"+k,label,details.get(k,""),limit=limit) for k,(label,limit,bounds) in profiles.fields_for(u["role"]).items())
-            self.page("Мой профиль",design.profile_checklist(self.db,u)+'<div class="pilot-panel" id="profile-basics">'+self.form("/profile",profile)+'</div><div class="pilot-panel" id="professional-details"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/settings">Настройки</a> <a class="pilot-secondary" href="/calendar#availability">Моя доступность</a> <a class="pilot-secondary" href="/locations/mine">Мои локации</a></div>'+self.received_reviews(u["id"]))
+            self.page("Мой профиль",self.own_profile())
+            return
+        if path == "/profile/edit":
+            self.page("Редактировать профиль",self.own_profile_edit())
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})", path):
             p = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id=?", (int(match[1]),)).fetchone()
@@ -417,7 +417,7 @@ class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, Inspira
             media=f'<figure class="pilot-profile-cover"><img loading="lazy" src="/portfolio/images/{cover["id"]}" alt="Работа из портфолио"><figcaption>Работа из портфолио</figcaption></figure>' if cover else f'<div class="pilot-profile-placeholder"><span>{esc(p["name"][:1].upper())}</span><small>Фото пока нет</small></div>'
             rate=f'от {p["rate"]} ₽/час' if p["rate"] is not None else "Цена обсуждается"
             meta=f'<p class="pilot-profile-role">{esc(p["role"])} · {esc(p["city"] or "Город не указан")}</p><div class="pilot-profile-tags"><span class="tag">{esc(rate)}</span>'+('<span class="tag">TFP</span>' if p["tfp"] else '')+'</div>'
-            hero=f'<section class="pilot-panel pilot-profile-hero">{media}<div class="pilot-profile-copy">{meta}<h2>{esc(p["specialties"] or "Творческая работа")}</h2><p class="pilot-text">{esc(p["bio"] or "Пользователь пока не добавил описание.")}</p><div class="pilot-profile-actions"><a class="primary" href="/people/{p["id"]}/invite">Предложить съемку</a><a class="pilot-secondary" href="/people/{p["id"]}/dialog">Написать</a><a class="pilot-secondary" href="/people/{p["id"]}/collection">В подборку</a></div>'+self.form(f'/people/{p["id"]}/favorite',"","Убрать из избранного" if fav else "В избранное")+'</div></section>'
+            hero=f'<section class="pilot-panel pilot-profile-hero">{media}<div class="pilot-profile-copy">{meta}<h2>{esc(p["specialties"] or "Творческая работа")}</h2><p class="pilot-text">{esc(p["bio"] or "Пользователь пока не добавил описание.")}</p><div class="pilot-profile-actions"><a class="primary" href="/people/{p["id"]}/invite">Предложить съемку</a><a class="pilot-secondary" href="/people/{p["id"]}/dialog">Написать</a><a class="pilot-secondary" href="/people/{p["id"]}/collection">В подборку</a></div>'+self.form(f'/people/{p["id"]}/favorite','<input type="hidden" name="action" value="'+("remove" if fav else "add")+'">',"Убрать из избранного" if fav else "В избранное")+'</div></section>'
             safety=f'<section class="pilot-panel pilot-safety"><h2>Безопасность</h2><a class="pilot-secondary" href="/people/{p["id"]}/report">Пожаловаться</a>'+self.form(f'/people/{p["id"]}/block','<label><input type="checkbox" name="confirm" value="1" required> Заблокировать профиль</label>',"Заблокировать")+'</section>'
             self.page(p["name"],hero+settings_views.public_links(self.db,self.user["id"],p["id"])+self.professional_show(p)+self.received_reviews(p["id"])+safety)
             return
@@ -454,7 +454,10 @@ class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, Inspira
                 warning='<p class="pilot-conflict">Есть пересечение в твоем календаре</p>' if row["status"] in ("pending","confirmed") and availability.conflict(self.db,self.user["id"],t,row["id"]) else ""
                 cards.append(f'<article class="pilot-panel"><span class="tag">{esc(reviews.completion_label(self.db,row))}</span><h2><a href="/shoots/{row["id"]}">{esc(t["title"])}</a></h2><p>{esc(t["date"])} · {esc(t["time"])} · {esc(t["city"])}</p><p>{esc(row["organizer_name"])} ↔ {esc(row["recipient_name"])}</p>{warning}<a class="pilot-secondary" href="/shoots/{row["id"]}">Открыть карточку</a></article>')
             availability_panel=(delivery.calendar_panel(self.db,self.user["id"])+project_plan.calendar_panel(self.db,self.user["id"])+self.availability_panel()) if path=="/calendar" else ""
-            self.page("Календарь съемок" if path=="/calendar" else "Мои съемки",('<p><a class="primary" href="#availability">Указать свободные часы</a></p>' if path=="/calendar" else "")+'<p class="pilot-muted">Время съемок и дедлайнов: МСК (UTC+03). Ранее записанные часы не пересчитаны. Карточки хранятся на сервере. Обнови страницу, чтобы увидеть изменения другого участника.</p><div class="pilot-list">'+("".join(cards) or '<p class="empty">Пока нет съемок.</p>')+'</div>'+availability_panel)
+            listing='<div class="pilot-list">'+("".join(cards) or '<p class="empty">Пока нет съемок.</p>')+'</div>'
+            if path=="/calendar":
+                listing=calendar_grid.render(self.db,self.user["id"],rows,query)+'<details class="pilot-panel"><summary>Все согласованные съемки</summary>'+listing+'</details>'
+            self.page("Календарь съемок" if path=="/calendar" else "Мои съемки",navigation.workspace_switch(path)+('<p><a class="primary" href="#availability">Указать свободные часы</a></p>' if path=="/calendar" else "")+'<p class="pilot-muted">Время съемок и дедлайнов: МСК (UTC+03). Ранее записанные часы не пересчитаны. Карточки хранятся на сервере. Обнови страницу, чтобы увидеть изменения другого участника.</p>'+listing+availability_panel)
             return
         if match:=re.fullmatch(r"/shoots/([0-9]{1,18})(/edit)?",path):
             s=self.shoot(int(match[1]))
@@ -571,7 +574,6 @@ class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, Inspira
             if not 1<=len(name)<=80 or role not in ROLES or len(city)>100 or len(specialties)>200 or len(bio)>2000 or (rate and not re.fullmatch(r"\d{1,9}",rate)):
                 raise Problem(400,"Проверь поля профиля.")
             self.db.execute("UPDATE users SET name=?,role=?,city=?,specialties=?,bio=?,rate=?,tfp=? WHERE id=?",(name,role,city,specialties,bio,int(rate) if rate else None,int(f.get("tfp")=="1"),uid))
-            self.db.execute("DELETE FROM professional_details WHERE user_id=? AND role!=?",(uid,role))
             self.db.commit()
             self.redirect("/profile")
             return
@@ -583,13 +585,26 @@ class Handler(SettingsViews, BudgetViews, DeliveryViews, DiscoveryViews, Inspira
             if com.blocked(self.db,uid,pid):
                 raise Problem(404,"Профиль не найден.")
             if match[2]=="favorite":
-                old=self.db.execute("DELETE FROM favorites WHERE owner=? AND person=?",(uid,pid))
-                if not old.rowcount:
-                    self.db.execute("INSERT INTO favorites VALUES (?,?)",(uid,pid))
+                action=f.get("action","add")
+                if action=="remove":
+                    self.db.execute("DELETE FROM favorites WHERE owner=? AND person=?",(uid,pid))
+                elif action=="add":
+                    self.db.execute("INSERT OR IGNORE INTO favorites VALUES (?,?)",(uid,pid))
+                else:
+                    raise Problem(400,"Укажи действие с избранным.")
                 self.db.commit()
                 self.redirect(f"/people/{pid}")
             else:
                 terms=validate_terms(f)
+                pending=self.db.execute("""SELECT s.id,s.terms FROM shoots s
+                    WHERE s.organizer=? AND s.recipient=? AND s.status='pending'
+                    AND NOT EXISTS (SELECT 1 FROM casting_applications a WHERE a.shoot_id=s.id)
+                    ORDER BY s.id DESC""",(uid,pid)).fetchall()
+                for previous in pending:
+                    if normalize_terms(json.loads(previous["terms"]))==terms:
+                        self.db.commit()
+                        self.redirect(f'/shoots/{previous["id"]}')
+                        return
                 now=int(time.time())
                 cursor=self.db.execute("INSERT INTO shoots(organizer,recipient,terms,status,updated_at) VALUES (?,?,?,'pending',?)",(uid,pid,json.dumps(terms,ensure_ascii=False),now))
                 sid=cursor.lastrowid

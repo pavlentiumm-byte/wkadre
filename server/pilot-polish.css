@@ -1,10 +1,14 @@
 /* Settings and authenticated dashboard only. Theme tokens are inherited. */
-.polish-settings{display:grid;gap:14px;max-width:980px}
+.polish-settings{display:grid;gap:9px;max-width:840px}
 .polish-settings-intro{padding:4px 2px 6px;max-width:65ch}
 .polish-setting-kicker{font-size:.72rem;letter-spacing:.11em;font-weight:650;color:var(--muted)}
 .polish-settings-intro p{color:var(--muted);font-size:.94rem;line-height:1.55;margin:.4rem 0 0}
 .polish-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .polish-setting-card{margin:0;min-width:0;padding:20px;box-shadow:none}
+.polish-preference-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:12px}
+.polish-preference-grid>div{min-width:0}
+.polish-preference-grid>div+div{border-left:1px solid var(--line);padding-left:22px}
+.polish-preference-grid h3{margin:0;font-size:.95rem;font-weight:650}
 .polish-setting-card h2{font-size:clamp(18px,2.1vw,22px);font-weight:550;margin:0 0 8px;line-height:1.25}
 .polish-setting-card .polish-hint{color:var(--muted);line-height:1.55;font-size:.86rem;margin:.5rem 0}
 .polish-settings-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-top:1px solid var(--line);min-height:44px}
@@ -13,21 +17,42 @@
 .polish-settings-row strong,.polish-disclosure summary strong{font-size:.95rem;font-weight:600;overflow-wrap:anywhere}
 .polish-settings-row small,.polish-disclosure summary small{color:var(--muted);font-size:.8rem;line-height:1.4;overflow-wrap:anywhere}
 .polish-settings-row>span:last-child,.polish-chevron{color:var(--muted);font-size:1.15rem;flex:none}
-.polish-radio-field{border:0;padding:0;margin:0;min-width:0}
-.polish-radio-field legend{font-size:.8rem;color:var(--muted);margin:0 0 8px}
-.polish-radio-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.polish-settings .polish-radio-card{position:relative;display:flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:12px;padding:10px;min-height:64px;cursor:pointer;background:var(--surface)}
-.polish-settings .polish-radio-card:hover{background:var(--soft)}
-.polish-settings .polish-radio-card:has(input:checked){border-color:var(--focus);background:var(--soft)}
-.polish-settings .polish-radio-card input[type=radio]{appearance:auto;accent-color:var(--accent);width:16px;height:16px;margin:0;min-height:0;flex:none}
-.polish-radio-card>span{display:grid;gap:3px;min-width:0}
-.polish-radio-card strong{font-size:.91rem;overflow-wrap:anywhere}
-.polish-radio-card small{font-size:.74rem;line-height:1.3;color:var(--muted);overflow-wrap:anywhere}
+/* Real radio inputs preserve keyboard navigation, validation and native form submission.
+   Selected mark, focus ring and swatches work without script or external assets. */
+.polish-choice-field{border:0;padding:0;margin:0;min-width:0}
+.polish-choice-field legend{font-size:.77rem;font-weight:600;color:var(--muted);margin:0 0 7px}
+.polish-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border:1px solid var(--line);border-radius:13px;background:var(--bg)}
+.polish-settings .polish-choice{position:relative;display:block;margin:0;padding:0;min-width:0;cursor:pointer}
+.polish-settings .polish-choice input[type=radio]{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:1}
+.polish-choice-face{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:7px 8px;border:1px solid transparent;border-radius:9px;color:var(--muted);font-size:.84rem;font-weight:600;line-height:1.25;transition:background .16s ease,color .16s ease,border-color .16s ease,box-shadow .16s ease}
+.polish-choice:hover .polish-choice-face{background:var(--soft);color:var(--ink)}
+.polish-choice input:checked+.polish-choice-face{background:var(--surface);border-color:var(--line);color:var(--ink);box-shadow:0 1px 3px #0000000c}
+.polish-choice input:focus-visible+.polish-choice-face{outline:2px solid var(--focus);outline-offset:2px}
+.polish-choice-mark{display:grid;place-items:center;flex:none;width:14px;height:14px;border:1px solid var(--line);border-radius:50%;opacity:.65}
+.polish-choice input:checked+.polish-choice-face .polish-choice-mark{background:var(--accent);border-color:var(--accent);color:var(--button-ink);opacity:1}
+.polish-choice input:checked+.polish-choice-face .polish-choice-mark:after{content:"";width:6px;height:3px;border-left:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg) translateY(-1px)}
+.polish-palette{grid-template-columns:repeat(3,minmax(0,1fr));background:transparent;border:0;padding:0;gap:6px}
+.polish-palette .polish-choice-face{flex-wrap:wrap;gap:5px;padding:9px 5px;border-color:var(--line);background:var(--surface)}
+.polish-palette .polish-choice input:checked+.polish-choice-face{border-color:var(--focus);background:var(--soft)}
+.polish-swatches{display:flex;justify-content:center;gap:3px;width:100%;height:24px}
+.polish-swatches i{width:min(28%,23px);height:23px;border:1px solid #00000016;border-radius:6px;background:var(--swatch)}
+.polish-swatches i:first-child{--swatch:var(--swatch-one)}
+.polish-swatches i:nth-child(2){--swatch:var(--swatch-two)}
+.polish-swatches i:last-child{--swatch:var(--swatch-three)}
+.polish-swatches-sage{--swatch-one:#303730;--swatch-two:#a4b5a6;--swatch-three:#e7ebe6}
+.polish-swatches-sand{--swatch-one:#514333;--swatch-two:#d6b98f;--swatch-three:#eee7dc}
+.polish-swatches-slate{--swatch-one:#344e70;--swatch-two:#98b7df;--swatch-three:#dfe8f4}
+.polish-theme-icon{width:13px;height:13px;flex:none;display:inline-block;border:1.5px solid currentColor;border-radius:50%}
+.polish-sun{box-shadow:0 0 0 2px var(--surface),0 0 0 3px currentColor;width:8px;height:8px;margin:2px}
+.polish-moon{border-top-color:transparent;border-right-color:transparent;transform:rotate(-18deg)}
+@media(prefers-reduced-motion:reduce){.polish-choice-face{transition:none}}
 .polish-disclosure{padding:0;overflow:clip}
-.polish-disclosure summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px;cursor:pointer;min-height:44px;list-style:none}
+.polish-disclosure summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 18px;cursor:pointer;min-height:44px;list-style:none;transition:background .16s ease}
 .polish-disclosure summary::-webkit-details-marker{display:none}
 .polish-disclosure summary>span:first-child{display:grid;gap:5px}
 .polish-disclosure summary:hover{background:var(--soft)}
+.polish-disclosure .polish-chevron{transition:transform .18s ease}
+@media(prefers-reduced-motion:reduce){.polish-disclosure summary,.polish-disclosure .polish-chevron{transition:none}}
 .polish-disclosure[open] .polish-chevron{transform:rotate(180deg)}
 .polish-disclosure-body{padding:4px 20px 20px;border-top:1px solid var(--line)}
 .polish-disclosure summary:focus-visible,.pilot-home-more summary:focus-visible{outline:2px solid var(--focus);outline-offset:-3px}
@@ -61,8 +86,8 @@
 .pilot-home-more>div{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px}
 .pilot-home-more a{display:inline-flex;align-items:center;min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;font-size:.81rem}
 .pilot-home-more a:hover{background:var(--soft);text-decoration:none}
-@media(max-width:760px){.polish-settings-grid{grid-template-columns:1fr}}
-@media(max-width:420px){.polish-setting-card{padding:15px}.polish-disclosure{padding:0}.polish-disclosure summary{padding:15px}.polish-disclosure-body{padding:4px 15px 15px}.polish-radio-options{grid-template-columns:1fr}.polish-radio-card{min-height:54px}.pilot-home-hero h1 br{display:block}}
+@media(max-width:760px){.polish-settings-grid,.polish-preference-grid{grid-template-columns:1fr}.polish-preference-grid{gap:16px}.polish-preference-grid>div+div{border-left:0;padding:16px 0 0;border-top:1px solid var(--line)}}
+@media(max-width:420px){.polish-setting-card{padding:15px}.polish-disclosure{padding:0}.polish-disclosure summary{padding:15px}.polish-disclosure-body{padding:4px 15px 15px}.pilot-home-hero h1 br{display:block}}
 .pilot-home-planning{margin-top:10px}
 .pilot-home-subhead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 2px}
 .pilot-home-subhead h3{margin:0;font-size:.95rem;font-weight:600}
@@ -119,3 +144,7 @@ main>.intro:after{inset:0 4px 0 auto;width:min(32%,260px);opacity:calc(var(--con
 .pilot-editorial-note{font-size:10px;color:var(--muted);margin:8px 0}
 @media(max-width:1100px){.pilot-home-overview{grid-template-columns:1fr;gap:12px}}
 @media(max-width:560px){.pilot-editorial-row{grid-template-columns:minmax(0,1fr) 12px;gap:7px}.pilot-editorial-kind{grid-column:1}.pilot-editorial-row>div{grid-column:1}.pilot-editorial-row>.pilot-home-arrow{grid-column:2;grid-row:2}}
+/* Keep all palette samples the same height on the narrowest screens. */
+.polish-palette .polish-choice-face{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:6px;position:relative;min-height:66px}
+.polish-palette .polish-choice-mark{position:absolute;top:3px;right:3px;opacity:0}
+.polish-palette .polish-choice input:checked+.polish-choice-face .polish-choice-mark{outline:2px solid var(--surface)}

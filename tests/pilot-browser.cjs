@@ -36,11 +36,15 @@ async function run(){
   await register(a,'testalice','Test Alice','Фотограф');
   await register(b,'testbob','Test Bob','Модель');
   await register(c,'outsider','Outsider','Стилист');
+  assert.equal(await b.locator('form[action="/profile"]').count(),0);
+  await b.getByRole('link',{name:'Редактировать профиль',exact:true}).click();
+  await b.waitForURL('**/profile/edit');
   await b.locator('[name=city]').fill('Санкт-Петербург');
   await b.locator('[name=specialties]').fill('Fashion, портрет');
   await b.locator('[name=rate]').fill('3000');
   await b.locator('[name=tfp]').check();
   await b.locator('form[action="/profile"]').getByRole('button',{name:'Сохранить',exact:true}).click();
+  await b.getByRole('link',{name:'Редактировать профиль',exact:true}).click();
   const details=b.locator('form[action="/profile/details"]');
   await details.locator('[name=detail_height]').fill('176');
   await details.getByRole('button',{name:'Сохранить',exact:true}).click();
@@ -97,16 +101,16 @@ async function run(){
   await b.waitForURL('**/shoots/1');
   await a.reload();
   assert.match(await a.locator('main').innerText(),/Подтверждена/);
-  await a.goto(new URL('/calendar',base).href);
-  assert.match(await a.locator('main').innerText(),/Synthetic fashion shoot/);
-  await b.goto(new URL('/calendar',base).href);
-  assert.match(await b.locator('main').innerText(),/Synthetic fashion shoot/);
+  await a.goto(new URL('/calendar?month='+values.date.slice(0,7),base).href);
+  assert.match(await a.locator('.pilot-month-calendar').innerText(),/Synthetic fashion shoot/);
+  await b.goto(new URL('/calendar?month='+values.date.slice(0,7),base).href);
+  assert.match(await b.locator('.pilot-month-calendar').innerText(),/Synthetic fashion shoot/);
   await a.goto(shoot);await a.getByRole('link',{name:'Изменить условия'}).click();
   await a.locator('[name=time]').fill('13:00');
   await a.getByRole('button',{name:'Сохранить условия'}).click();
   assert.match(await a.locator('main').innerText(),/На согласовании/);
-  await b.goto(new URL('/calendar',base).href);
-  assert.doesNotMatch(await b.locator('main').innerText(),/Synthetic fashion shoot/);
+  await b.goto(new URL('/calendar?month='+values.date.slice(0,7),base).href);
+  assert.doesNotMatch(await b.locator('.pilot-month-calendar').innerText(),/Synthetic fashion shoot/);
   await b.goto(shoot);
   const bCsrf=await b.locator('[name=csrf]').first().inputValue();
   const stale=await b.request.post(shoot+'/transition',{form:{csrf:bCsrf,revision:'1',action:'accept'}});
@@ -120,7 +124,8 @@ async function run(){
   await b.reload();
   assert.match(await b.locator('main').innerText(),/Завершена/);
   // Log out and back in from an independent browser context and confirm persisted state.
-  await b.getByRole('button',{name:'Выйти'}).click();
+  await b.locator('.pilot-account-menu > summary').click();
+  await b.locator('.pilot-account-popover').getByRole('button',{name:'Выйти',exact:true}).click();
   const unauth=await b.goto(shoot);assert.equal(unauth.status(),401);
   await b.goto(new URL('/login',base).href);
   const login=b.locator('form[action="/login"]');
@@ -286,8 +291,8 @@ async function run(){
     await b.locator('.pilot-account-popover').getByRole('link',{name:'Настройки',exact:true}).click();
     await b.waitForURL('**/settings');
     const appearance=b.locator('form[action="/settings/appearance"]');
-    await appearance.locator('[name=palette]').selectOption(palette);
-    await appearance.locator('[name=theme]').selectOption(theme);
+    await appearance.locator(`[name=palette][value="${palette}"]`).check();
+    await appearance.locator(`[name=theme][value="${theme}"]`).check();
     await appearance.getByRole('button',{name:'Сохранить оформление'}).click();
     await b.waitForURL('**/settings');
     await b.goto(base);
@@ -296,10 +301,10 @@ async function run(){
     assert.ok(await b.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     if(shotDir&&palette==='sage'&&theme==='dark')await b.screenshot({path:path.join(shotDir,'mobile-home-dark.png'),fullPage:true});
   }
-  // Actual desktop navigation opens/closes without hiding the five core routes.
+  // Actual desktop navigation opens/closes without hiding the four grouped routes.
   await a.goto(base);
   const sidebar=a.locator('aside.pilot-sidebar');
-  assert.equal(await sidebar.locator('.pilot-main-nav > a').count(),5);
+  assert.equal(await sidebar.locator('.pilot-main-nav > a').count(),4);
   assert.equal(await sidebar.locator('a[href="/profile"]').count(),0);
   assert.equal(await sidebar.locator('a[href="/settings"]').count(),0);
   await sidebar.locator('[data-sidebar-toggle]').click();
@@ -328,8 +333,11 @@ async function run(){
   assert.equal(await a.evaluate(()=>document.activeElement?.getAttribute('href')),'#main-content');
   await a.keyboard.press('Enter');
   assert.equal(await a.evaluate(()=>document.activeElement?.id),'main-content');
-  const coverImages=await a.locator('.pilot-hero-images img').evaluateAll(images=>images.every(im=>im.complete&&im.naturalWidth>0));
-  assert.ok(coverImages,'original hero illustrations load');
+  const guest=await makePage({width:1280,height:850});
+  await guest.goto(base);
+  const coverImages=await guest.locator('.pilot-hero-images img').evaluateAll(images=>images.length>0&&images.every(im=>im.complete&&im.naturalWidth>0));
+  assert.ok(coverImages,'original guest hero illustrations load');
+  await guest.close();
   // Security forms work on a small mobile display, recovery code is single-use.
   await b.goto(new URL('/settings/security',base).href);
   assert.ok(await b.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
@@ -339,7 +347,8 @@ async function run(){
   const code=await b.locator('.recovery-code').innerText();
   assert.match(code,/^[A-Za-z0-9_-]{43}$/);
   assert.ok(await b.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
-  await b.getByRole('button',{name:'Выйти',exact:true}).click();
+  await b.locator('.pilot-account-menu > summary').click();
+  await b.locator('.pilot-account-popover').getByRole('button',{name:'Выйти',exact:true}).click();
   await b.getByRole('link',{name:'Забыл пароль?'}).click();
   await b.locator('[name=username]').fill('testbob');
   await b.locator('[name=code]').fill(code);
@@ -353,7 +362,7 @@ async function run(){
   await recoveryLogin.locator('[name=password]').fill('new-synthetic!pass789');
   await recoveryLogin.getByRole('button',{name:'Войти'}).click();
   await b.waitForURL(base);
-  await b.goto(new URL('/profile',base).href); assert.equal(await b.locator('form[action="/profile"] [name=name]').inputValue(),'Test Bob');
+  await b.goto(new URL('/profile/edit',base).href); assert.equal(await b.locator('form[action="/profile"] [name=name]').inputValue(),'Test Bob');
   // Availability search uses explicitly offered hours, not other users' private calendars.
   const offerDay=new Date(Date.now()+3*3600000+14*86400000).toISOString().slice(0,10);
   await b.goto(new URL('/calendar#availability',base).href);
@@ -492,11 +501,16 @@ async function run(){
   const brand=await makePage({width:768,height:840});
   await register(brand,'testbrand','Test Brand','Бренд');
   for(const [page,label] of [[a,'Собрать команду'],[b,'Найти съемку'],[c,'Подходящие съемки'],[brand,'Разместить кастинг']]){
-    if(page===c){await c.goto(new URL('/profile',base).href);const pf=c.locator('form[action="/profile"]');await pf.locator('[name=role]').selectOption('Визажист');await pf.getByRole('button',{name:'Сохранить',exact:true}).click();}
+    if(page===c){await c.goto(new URL('/profile/edit',base).href);const pf=c.locator('form[action="/profile"]');await pf.locator('[name=role]').selectOption('Визажист');await pf.getByRole('button',{name:'Сохранить',exact:true}).click();}
     await page.goto(base);
     assert.equal(await page.locator('.pilot-hero').getByRole('link',{name:label,exact:true}).count(),1);
-    assert.match(await page.locator('main').innerText(),/Требует внимания/);
-    assert.match(await page.locator('main').innerText(),/Подготовь профиль/);
+    assert.doesNotMatch(await page.locator('.pilot-home').innerText(),/Требует внимания/);
+    await page.locator('.pilot-notification-menu>summary').click();
+    await page.locator('[data-notification-panel] .pilot-notice-header').waitFor();
+    assert.equal(await page.locator('.pilot-notification-menu').getAttribute('open'),'');
+    assert.equal(new URL(page.url()).pathname,'/');
+    await page.keyboard.press('Escape');
+    await page.locator('.pilot-account-menu>summary').click();await page.locator('.pilot-account-popover a[href="/profile"]').waitFor();await page.keyboard.press('Escape');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'role dashboard width');
   }
   // Recipient can explicitly withdraw a confirmed agreement, even without private reasons.
@@ -518,8 +532,8 @@ async function run(){
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
   // Manifest and service worker use actual browser APIs; no offline private data.
-  await a.goto(new URL('/profile',base).href);
-  await a.getByRole('link',{name:'Идея будущей подписки'}).click();
+  await a.goto(new URL('/settings',base).href);
+  await a.locator('details.polish-disclosure').filter({has:a.locator('a[href="/plans"]')}).locator('summary').click();await a.locator('a[href="/plans"]').click();
   assert.match(await a.locator('main').innerText(),/не действующие тарифы/);
   assert.match(await a.locator('main').innerText(),/199-399 ₽/);
   assert.match(await a.locator('main').innerText(),/790-1490 ₽/);

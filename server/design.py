@@ -89,7 +89,7 @@ def profile_checklist(db,user):
     items="".join(f'<li class="pilot-checklist-item"><span class="pilot-checklist-status" aria-label="{"Готово" if done else "Можно добавить"}">{"✓" if done else "○"}</span><div><a href="{href}">{esc(label)}</a><p>{esc(text)}</p></div><span class="tag">{"Готово" if done else "По желанию"}</span></li>' for label,done,href,text in steps)
     return f'<section class="pilot-panel pilot-checklist" aria-label="Подсказки по профилю"><div class="pilot-section-heading"><h2>Подготовь профиль</h2><span class="tag">{completed} из {len(steps)}</span></div><p>Это личные подсказки, не рейтинг. Они не влияют на видимость профиля.</p><ul>{items}</ul></section>'
 
-def next_actions(db,user):
+def next_actions(db,user,limit=4):
     uid=user["id"]
     blocked=com.excluded_people(db,uid)
     result=[]
@@ -120,7 +120,7 @@ def next_actions(db,user):
     for t in db.execute("""SELECT t.id,t.title FROM teams t JOIN team_members m ON m.team_id=t.id
         WHERE m.person=? AND m.status='pending' AND t.status='active' ORDER BY t.updated_at DESC,t.id DESC""",(uid,)):
         result.append(("Приглашение в команду",t["title"],"Открыть проект",f'/teams/{t["id"]}'))
-    return result[:4]
+    return result[:limit]
 
 def relevant_castings(db,user):
     uid=user["id"]; role=user["role"]
@@ -145,13 +145,6 @@ class DesignViews:
     def dashboard(self):
         uid=self.user["id"]
         role=self.user["role"]
-        pending=next_actions(self.db,self.user)
-        action_rows=[f'<a class="pilot-home-row" href="{esc(path)}"><div><span class="pilot-home-meta">{esc(kind)}</span><strong>{esc(title)}</strong></div><span class="pilot-home-arrow" aria-label="{esc(cta)}">→</span></a>' for kind,title,cta,path in pending]
-        actions="".join(action_rows[:2])
-        if len(action_rows)>2:actions+='<details class="pilot-home-extra"><summary>Еще задачи: '+str(len(action_rows)-2)+'</summary>'+"".join(action_rows[2:])+"</details>"
-        unread=self.db.execute("SELECT COUNT(*) FROM notifications WHERE recipient=? AND read_at IS NULL",(uid,)).fetchone()[0]
-        badge=f' · {unread}' if unread else ""
-        attention='<section class="pilot-dashboard-section pilot-home-section"><div class="pilot-section-heading"><h2>Требует внимания</h2><a href="/notifications">Уведомления'+badge+'</a></div><div class="pilot-home-list">'+(actions or '<p class="pilot-home-empty"><span aria-hidden="true">✓</span> Нет задач, требующих ответа.</p>')+'</div></section>'
         active_cards=[]
         if role in ("Бренд","Агентство"):
             title="Мои кастинги"
@@ -176,15 +169,8 @@ class DesignViews:
         shoots=''.join(f'<article class="pilot-summary-card"><span class="tag">Подтверждена</span><h3>{esc(t["title"])}</h3><p>{esc(d)} · {esc(tm)} · {esc(t["city"])}</p><a class="pilot-secondary" href="/shoots/{sid}">Открыть съемку</a></article>' for d,tm,sid,t in upcoming[:2])
         cast_content="".join(active_cards) or empty
         shoot_content=shoots or '<p class="pilot-home-empty">Ближайших съемок пока нет.</p>'
-        _,_,secondary,other,_=role_links(self.user)
-        destinations=[("/shoots","Мои съемки"),("/teams","Команды"),("/favorites","Избранное"),("/locations","Студии и локации"),("/inspiration","Вдохновение"),("/catalog?sort=recommended","Подобрать команду"),(other,secondary)]
-        seen=set(); quick=[]
-        for path,label in destinations:
-            if path in seen: continue
-            seen.add(path);quick.append(f'<a href="{esc(path)}">{esc(label)}</a>')
-        planning='<div class="pilot-home-planning"><div class="pilot-home-subhead"><h3>Мой рабочий день</h3><a href="/calendar">Календарь</a></div><div class="pilot-summary-grid pilot-home-upcoming">'+shoot_content+'</div><a class="pilot-home-row pilot-home-check" href="/profile"><div><strong>Подготовь профиль</strong><span class="pilot-home-meta">Портфолио, доступность и условия работы</span></div><span class="pilot-home-arrow" aria-hidden="true">→</span></a><details class="pilot-home-more"><summary>Другие разделы</summary><div>'+''.join(quick)+'</div></details></div>'
-        attention=attention.removesuffix("</section>")+planning+"</section>"
-        self.page("Главная",'<div class="pilot-home">'+landing_hero(True,self.user)+'<div class="pilot-home-overview">'+attention+editorial.section()+'</div><section class="pilot-dashboard-section pilot-home-section"><div class="pilot-section-heading"><h2>'+esc(title)+'</h2><a href="'+esc(cast_href)+'">Смотреть все</a></div><div class="pilot-summary-grid">'+cast_content+'</div></section></div>')
+        planning='<section class="pilot-dashboard-section pilot-home-section"><div class="pilot-section-heading"><h2>Ближайшие съемки</h2><a href="/calendar">Календарь</a></div><div class="pilot-summary-grid pilot-home-upcoming">'+shoot_content+'</div></section>'
+        self.page("Главная",'<div class="pilot-home">'+landing_hero(True,self.user)+'<div class="pilot-home-overview">'+planning+editorial.section()+'</div><section class="pilot-dashboard-section pilot-home-section"><div class="pilot-section-heading"><h2>'+esc(title)+'</h2><a href="'+esc(cast_href)+'">Смотреть все</a></div><div class="pilot-summary-grid">'+cast_content+'</div></section></div>')
 
     def design_post(self,path,f):
         if path!="/settings/appearance":
