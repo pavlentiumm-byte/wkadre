@@ -2,6 +2,7 @@
 from __future__ import annotations
 import re
 from datetime import date
+from server.pilot_clock import pilot_today
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS castings (
@@ -68,12 +69,12 @@ def validate_deadline(val, shoot_date, existing=None):
         until=date.fromisoformat(val)
     except ValueError:
         raise ValueError("Укажи корректный срок подачи заявок.") from None
-    if (until<date.today() and val!=existing) or val>shoot_date:
+    if (until<pilot_today() and val!=existing) or val>shoot_date:
         raise ValueError("Срок подачи заявок не может быть раньше сегодня или позже даты съемки.")
     return val
 
 def open_for_applications(row):
-    return row["status"]=="open" and row["deadline"]>=date.today().isoformat()
+    return row["status"]=="open" and row["deadline"]>=pilot_today().isoformat()
 
 def roles_for(db,cid):
     return {r["role"]:r["capacity"] for r in db.execute("SELECT role,capacity FROM casting_roles WHERE casting_id=? ORDER BY rowid",(cid,))}

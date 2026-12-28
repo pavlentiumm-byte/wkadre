@@ -1,10 +1,10 @@
 """Reviews by mutually confirmed direct participants, with local-only moderation."""
 from __future__ import annotations
 
-from datetime import datetime
 import json
 import re
 import time
+from server.pilot_clock import pilot_now
 from server import availability, communication as com
 from server.common import Problem, STATES, esc, field, select
 
@@ -45,7 +45,7 @@ def attest(db,sid):
 
 def ended(s):
     t=json.loads(s["terms"])
-    return availability.interval(t["date"],t["time"],t["duration"])[1]<=datetime.now()
+    return availability.interval(t["date"],t["time"],t["duration"])[1]<=pilot_now()
 
 def completion_label(db,s):
     if s["status"]!="completed":

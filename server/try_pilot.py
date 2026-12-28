@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 from datetime import date, timedelta
+from server.pilot_clock import pilot_today
 import io
 import json
 import os
@@ -53,7 +54,7 @@ def create_demo(path):
     password=secrets.token_urlsafe(18)
     init_db(path)
     now=int(time.time())
-    day=lambda offset:(date.today()+timedelta(days=offset)).isoformat()
+    day=lambda offset:(pilot_today()+timedelta(days=offset)).isoformat()
     with closing(connect(path)) as db:
         with db:
             ids={}
@@ -108,7 +109,7 @@ def main():
     folder=Path(tempfile.mkdtemp(prefix="demo-",dir=base))
     path=folder/"demo.sqlite3"
     password=create_demo(path)
-    print("Только локальный пилот и вымышленные материалы.",flush=True)
+    print("Только локальный пилот и вымышленные материалы. Даты и время: МСК (UTC+03).",flush=True)
     print(f"База: {path}",flush=True)
     print("Тестовые логины: "+", ".join(u[0] for u in DEMO_USERS),flush=True)
     print("Общий случайный пароль только для этих демо-аккаунтов: "+password,flush=True)

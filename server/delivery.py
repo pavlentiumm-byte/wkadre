@@ -1,5 +1,5 @@
 """Private, two-directional result handoff. No external files are fetched or stored."""
-from datetime import date
+from server.pilot_clock import pilot_today
 import json
 import re
 import time
@@ -63,7 +63,7 @@ def pending_actions(db,uid):
             actions.append(("Проверь полученный результат",t["title"],"Открыть передачу",f'/shoots/{s["id"]}/deliverables'))
         if (own and own["status"]=="changes_requested") or (plan(s,uid) and (not own or own["status"]=="withdrawn")):
             label="Исправить переданный результат" if own and own["status"]=="changes_requested" else "Передать результат"
-            if due(s) and due(s)<date.today().isoformat():
+            if due(s) and due(s)<pilot_today().isoformat():
                 label+=" · срок прошел"
             actions.append((label,t["title"],"Открыть передачу",f'/shoots/{s["id"]}/deliverables'))
     return actions[:4]
@@ -77,13 +77,13 @@ def calendar_panel(db,uid):
         own=row(db,s["id"],uid)
         status=own["status"] if own else "waiting"
         label=LABELS[status]
-        if due(s)<date.today().isoformat() and status in ("waiting","changes_requested","withdrawn"):
+        if due(s)<pilot_today().isoformat() and status in ("waiting","changes_requested","withdrawn"):
             label+=" · срок прошел"
         items.append((due(s),s["id"],json.loads(s["terms"])["title"],label))
     if not items:
         return ""
     body="".join(f'<li>{esc(d)} · <a href="/shoots/{sid}/deliverables">{esc(title)}</a> · {esc(label)}</li>' for d,sid,title,label in sorted(items)[:30])
-    return '<section class="pilot-panel"><h2>Сроки моей передачи материалов</h2><p>Это согласованные сроки, не автоматические напоминания или бронирования.</p><ul class="pilot-history">'+body+'</ul></section>'
+    return '<section class="pilot-panel"><h2>Сроки моей передачи материалов</h2><p>Это согласованные сроки по МСК, не автоматические напоминания или бронирования.</p><ul class="pilot-history">'+body+'</ul></section>'
 
 class DeliveryViews:
     def delivery_summary(self,s):
@@ -119,7 +119,7 @@ class DeliveryViews:
             body+=f'<section class="pilot-panel pilot-delivery"><h2>{"Моя передача" if mine else "Передача от другой стороны"}</h2><p>{esc(name)} · <span class="tag">{esc(LABELS[status])}</span></p>'
             body+=f'<p class="pilot-text"><strong>Согласованный результат:</strong> {esc(plan(s,sender) or "Не указан")}</p>'
             if due(s):
-                body+=f'<p>Срок: {esc(due(s))}'+(' · <strong>Срок прошел</strong>' if due(s)<date.today().isoformat() and status in ("waiting","withdrawn","changes_requested") else '')+'</p>'
+                body+=f'<p>Срок: {esc(due(s))}'+(' · <strong>Срок прошел</strong>' if due(s)<pilot_today().isoformat() and status in ("waiting","withdrawn","changes_requested") else '')+'</p>'
             if r and status!="withdrawn":
                 body+=f'<p class="pilot-text">{esc(r["note"])}</p>'
                 if r["url"]:

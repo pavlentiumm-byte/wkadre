@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from server.pilot_clock import pilot_now
 import json
 import re
 from server.common import Problem, esc, field, select
@@ -84,11 +85,11 @@ def search_window(query):
             raise Problem(400,"Сначала выбери дату для поиска доступности.")
         return None
     d=parse_day(day)
-    if not date.today()<=d<=date.today()+timedelta(days=365):
+    now=pilot_now().replace(second=0,microsecond=0)
+    if not now.date()<=d<=now.date()+timedelta(days=365):
         raise Problem(400,"Выбери дату от сегодня до одного года вперед.")
     if not re.fullmatch(r"[0-9]{1,4}",duration) or not 15<=int(duration)<=1440:
         raise Problem(400,"Длительность от 15 до 1440 минут.")
-    now=datetime.now().replace(second=0,microsecond=0)
     if clock:
         start,end=interval(day,clock,duration)
         if start<now:
@@ -124,8 +125,8 @@ def is_available(db,uid,window):
     return False
 
 def search_fields(query):
-    return (field("available_date","Дата съемки",query.get("available_date",""),kind="date")+
-      field("available_time","Время (необязательно)",query.get("available_time",""),kind="time")+
+    return (field("available_date","Дата съемки (МСК)",query.get("available_date",""),kind="date")+
+      field("available_time","Время МСК (необязательно)",query.get("available_time",""),kind="time")+
       field("available_duration","Минут (по умолчанию 60)",query.get("available_duration",""),limit=4))
 
 def recommend(user,person):
@@ -147,11 +148,11 @@ def recommend(user,person):
 class AvailabilityViews:
     def availability_panel(self):
         uid=self.user["id"]
-        now=iso(datetime.now())
+        now=iso(pilot_now())
         rows=self.db.execute("SELECT * FROM availability_slots WHERE user_id=? AND ends>? ORDER BY starts,id",(uid,now)).fetchall()
         entries="".join(f'''<article class="pilot-summary-card"><span class="tag">{'В поиске доступности' if r["kind"]=="free" else "Личное занятое время"}</span><p>{esc(r["starts"].replace("T"," "))} - {esc(r["ends"].replace("T"," "))}</p>'''+self.form(f'/availability/{r["id"]}/remove','<label><input type="checkbox" name="confirm" value="1" required> Удалить интервал</label>',"Удалить")+"</article>" for r in rows)
-        form=field("day","Дата",kind="date",required=True)+field("clock","Начало",kind="time",required=True)+field("duration","Длительность, мин.","60",required=True,limit=4)+select("kind","Тип интервала",[("free","Свободен для съемок (в поиске)"),("busy","Занят (личное время)")])
-        return '<section id="availability" class="pilot-panel"><h2>Моя доступность</h2><p>Добавь свободные часы, если хочешь появляться в поиске по дате. Личные занятые интервалы и подтвержденные съемки исключают совпадения. Другие видят только совпадение поиска, не причины, названия, места или календарь. Отсутствие совпадения не означает, что специалист занят. Данные не бронируют время. В пилоте время условно единое, при сотрудничестве уточняй часовой пояс.</p>'+self.form("/availability",form,"Добавить интервал")+'<div class="pilot-summary-grid">'+(entries or '<p>Свободные и занятые интервалы пока не заданы.</p>')+'</div></section>'
+        form=field("day","Дата (МСК)",kind="date",required=True)+field("clock","Начало (МСК)",kind="time",required=True)+field("duration","Длительность, мин.","60",required=True,limit=4)+select("kind","Тип интервала",[("free","Свободен для съемок (в поиске)"),("busy","Занят (личное время)")])
+        return '<section id="availability" class="pilot-panel"><h2>Моя доступность</h2><p>Добавь свободные часы, если хочешь появляться в поиске по дате. Личные занятые интервалы и подтвержденные съемки исключают совпадения. Другие видят только совпадение поиска, не причины, названия, места или календарь. Отсутствие совпадения не означает, что специалист занят. Данные не бронируют время. Все даты и часы пилота указаны в МСК (UTC+03). Если ранее вводил другое местное время, проверь сохраненные интервалы; они не пересчитаны.</p>'+self.form("/availability",form,"Добавить интервал")+'<div class="pilot-summary-grid">'+(entries or '<p>Свободные и занятые интервалы пока не заданы.</p>')+'</div></section>'
 
     def availability_post(self,path,f):
         if path!="/availability" and not re.fullmatch(r"/availability/[0-9]{1,18}/remove",path):
@@ -160,10 +161,11 @@ class AvailabilityViews:
         self.db.execute("BEGIN IMMEDIATE")
         if path=="/availability":
             start,end=interval(f.get("day",""),f.get("clock",""),f.get("duration",""))
-            if start<datetime.now().replace(second=0,microsecond=0) or start.date()>date.today()+timedelta(days=365) or f.get("kind") not in ("free","busy"):
+            now=pilot_now()
+            if start<now.replace(second=0,microsecond=0) or start.date()>now.date()+timedelta(days=365) or f.get("kind") not in ("free","busy"):
                 raise Problem(400,"Выбери тип интервала и дату в ближайший год.")
             # Keep past records out of the active calendar and prevent unbounded accumulation.
-            self.db.execute("DELETE FROM availability_slots WHERE user_id=? AND ends<=?",(uid,iso(datetime.now())))
+            self.db.execute("DELETE FROM availability_slots WHERE user_id=? AND ends<=?",(uid,iso(now)))
             count=self.db.execute("SELECT COUNT(*) FROM availability_slots WHERE user_id=?",(uid,)).fetchone()[0]
             if count>=100:
                 raise Problem(409,"Лимит 100 интервалов. Удали ненужные.")

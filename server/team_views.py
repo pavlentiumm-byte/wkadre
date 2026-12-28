@@ -47,7 +47,7 @@ class TeamViews:
                 raise Problem(404,"Задача недоступна для редактирования.")
             members=self.db.execute("SELECT u.id,u.name FROM team_members m JOIN users u ON u.id=m.person WHERE m.team_id=? AND m.status='accepted'",(tid,)).fetchall()
             options=[("","Без исполнителя")]+[(m["id"],m["name"]) for m in members]
-            fields=f'<input type="hidden" name="revision" value="{task["revision"]}">'+field("title","Название задачи",task["title"],required=True,limit=100)+field("notes","Описание",task["notes"],kind="textarea",limit=1000)+select("assignee","Исполнитель",options,task["assignee"] or "")+field("deadline","Срок",task["deadline"],kind="date")+project_plan.stage_field(task["stage"])
+            fields=f'<input type="hidden" name="revision" value="{task["revision"]}">'+field("title","Название задачи",task["title"],required=True,limit=100)+field("notes","Описание",task["notes"],kind="textarea",limit=1000)+select("assignee","Исполнитель",options,task["assignee"] or "")+field("deadline","Срок (МСК)",task["deadline"],kind="date")+project_plan.stage_field(task["stage"])
             self.page("Редактировать задачу",'<div class="pilot-panel">'+self.form(path,fields)+'</div>')
             return True
         if match:=re.fullmatch(r"/teams/([0-9]{1,18})",path):
@@ -126,7 +126,7 @@ class TeamViews:
                 body+='</article>'
         if writable:
             options=[("","Без исполнителя")]+active if owner else [(uid,self.user["name"])]
-            fields=field("title","Новая задача",required=True,limit=100)+field("notes","Описание",kind="textarea",limit=1000)+select("assignee","Исполнитель",options)+field("deadline","Срок",kind="date")+project_plan.stage_field()
+            fields=field("title","Новая задача",required=True,limit=100)+field("notes","Описание",kind="textarea",limit=1000)+select("assignee","Исполнитель",options)+field("deadline","Срок (МСК)",kind="date")+project_plan.stage_field()
             body+=self.form(f"/teams/{tid}/tasks",fields,"Добавить задачу")
         body+='</div><div class="pilot-panel"><h2>Референсы</h2>'
         references=self.db.execute("SELECT r.*,u.name FROM team_references r JOIN users u ON u.id=r.author WHERE team_id=? ORDER BY r.id DESC",(tid,)).fetchall()

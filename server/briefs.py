@@ -33,10 +33,10 @@ def brief_fields(t,casting=False,deadline=""):
     out=section("1. Идея и задача",f("title",required=True)+f("concept","textarea",True))
     schedule=f("date","date",True)+f("time","time",True)+f("city",required=True)+f("location",required=True)+f("duration",required=True)
     if casting:
-        schedule+=field("deadline","Срок подачи заявок",deadline,"date",True)
+        schedule+=field("deadline","Срок подачи заявок (МСК)",deadline,"date",True)
     else:
         schedule+=f("role",required=True)
-    out+=section("2. Место, время и участие",schedule)
+    out+=section("2. Место, время и участие (МСК)",schedule)
     out+=section("3. Формат и бюджет",select("format","Формат",list(FORMATS.items()),t.get("format","discuss"))+field("amount","Бюджет на участника (для оплаты)" if casting else "Бюджет (для оплаты)",t.get("amount",""),limit=20)+select("currency","Валюта",[(c,c) for c in ("RUB","USD","EUR")],t.get("currency","RUB"))+select("price_unit",LABELS["price_unit"],list(PRICE_UNITS.items()),t.get("price_unit","")))
     out+=section("4. Результат и передача",'<p class="pilot-muted">Что передает организатор и что передает участник. Для открытого кастинга это информация для всех кандидатов.</p>'+f("organizer_deliverable","textarea")+f("recipient_deliverable","textarea")+f("delivery_date","date")+f("usage","textarea")+'<p class="pilot-muted">Условия публикации - текст для согласования, не договор и не автоматическое разрешение на использование.</p>')
     out+=section("5. Подготовка и комментарии",f("requirements","textarea")+f("comment","textarea"))

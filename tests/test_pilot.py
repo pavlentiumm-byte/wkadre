@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from server.app import make_server, connect
+from server.pilot_clock import pilot_today
 
 
 class Client:
@@ -53,7 +54,7 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.a.register("alice", "Alice test", "Фотограф")[0],200)
         self.assertEqual(self.b.register("bob", "Bob test", "Модель")[0],200)
         self.assertEqual(self.c.register("eve", "Eve test", "Стилист")[0],200)
-        self.terms={"title":"Test shoot", "concept":"<script>alert(1)</script>", "date":(date.today()+timedelta(days=20)).isoformat(),
+        self.terms={"title":"Test shoot", "concept":"<script>alert(1)</script>", "date":(pilot_today()+timedelta(days=20)).isoformat(),
                     "time":"12:00", "city":"Test only", "location":"Synthetic studio", "role":"Модель",
                     "duration":"90", "format":"tfp", "currency":"RUB", "amount":"",
                     "requirements":"5 photos", "comment":""}
@@ -70,6 +71,47 @@ class PilotTests(unittest.TestCase):
         self.assertIn("На согласовании",page)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)
         self.assertNotIn("<script>alert(1)</script>",page)
+
+    def test_moscow_clock_day_boundary_and_actual_end(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        from server import pilot_clock, availability, reviews, project_plan, castings
+        import json
+        instant=datetime(2027,1,2,21,30,tzinfo=timezone.utc)
+        self.assertEqual(pilot_clock.pilot_now(instant),datetime(2027,1,3,0,30))
+        self.assertEqual(pilot_clock.pilot_today(instant).isoformat(),"2027-01-03")
+        with self.assertRaises(ValueError):
+            pilot_clock.pilot_now(datetime(2027,1,3,0,30))
+        with patch("server.pilot_clock.utc_now",return_value=instant):
+            self.assertFalse(castings.open_for_applications({"status":"open","deadline":"2027-01-02"}))
+            self.assertTrue(castings.open_for_applications({"status":"open","deadline":"2027-01-03"}))
+            self.assertEqual(project_plan.task_label({"done":0,"deadline":"2027-01-02"}),"В работе · срок прошел")
+            self.assertEqual(self.a.request("/catalog?available_date=2027-01-02")[0],400)
+            self.assertEqual(self.a.request("/catalog?available_date=2027-01-03&available_time=00:15")[0],400)
+            self.assertEqual(self.a.request("/catalog?available_date=2027-01-03&available_time=00:40")[0],200)
+            self.assertEqual(self.b.request("/availability",{"day":"2027-01-03","clock":"00:15","duration":"60","kind":"free"})[0],400)
+            self.assertEqual(self.b.request("/availability",{"day":"2027-01-03","clock":"00:40","duration":"60","kind":"free"})[0],200)
+            self.assertTrue(reviews.ended({"terms":json.dumps(dict(self.terms,date="2027-01-03",time="00:00",duration="30"))}))
+            self.assertFalse(reviews.ended({"terms":json.dumps(dict(self.terms,date="2027-01-03",time="00:00",duration="31"))}))
+            self.assertEqual(self.a.request("/people/2/invite",dict(self.terms,date="2027-01-03",time="00:00",duration="30"))[0],200)
+            self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"accept"})[0],200)
+            self.assertIn("Время съемки прошло",self.a.request("/")[1])
+            self.assertIn("МСК (UTC+03)",self.a.request("/calendar")[1])
+            with connect(self.db) as db:
+                t=json.loads(db.execute("SELECT terms FROM shoots WHERE id=1").fetchone()[0])
+                self.assertEqual((t["date"],t["time"]),("2027-01-03","00:00"))
+
+    def test_pricing_hypothesis_has_no_purchase_or_subscription(self):
+        guest=Client(self.base)
+        self.assertEqual(guest.request("/plans")[0],401)
+        status,page=self.a.request("/plans")
+        self.assertEqual(status,200)
+        for label in ("Free","Pro","Business","199-399 ₽/мес","790-1490 ₽/мес","не действующие тарифы","ничего нельзя купить"):
+            self.assertIn(label,page)
+        self.assertNotIn('action="/plans',page)
+        self.assertEqual(self.a.request("/plans",{"plan":"Pro"})[0],404)
+        self.assertIn("Идея будущей подписки",self.a.request("/profile")[1])
+        self.assertIn("МСК (UTC+03)",self.a.request("/people/2/invite")[1])
 
     def test_private_project_budget_exact_rounding_and_archive(self):
         self.assertEqual(self.a.request("/teams/new",{"title":"Test project","brief":"General brief","shoot":""})[0],200)
@@ -124,7 +166,7 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.a.request("/teams/new",{"title":"General project","brief":"Shared brief"})[0],200)
         self.assertEqual(self.a.request("/teams/1/invite",{"person":"2","role":"Модель"})[0],200)
         self.assertEqual(self.b.request("/teams/1/respond",{"decision":"accept"})[0],200)
-        due=(date.today()-timedelta(days=1)).isoformat()
+        due=(pilot_today()-timedelta(days=1)).isoformat()
         task={"title":"Prepare garment test","notes":"General team task","assignee":"2","deadline":due,"stage":"preparation"}
         self.assertEqual(self.a.request("/teams/1/tasks",dict(task,stage="bad"))[0],400)
         self.assertEqual(self.a.request("/teams/1/tasks",task)[0],200)
@@ -154,8 +196,8 @@ class PilotTests(unittest.TestCase):
             db.close()
 
     def test_private_result_delivery_versions_and_deadlines(self):
-        day=(date.today()-timedelta(days=4)).isoformat()
-        terms=dict(self.terms,date=day,delivery_date=(date.today()-timedelta(days=1)).isoformat(),
+        day=(pilot_today()-timedelta(days=4)).isoformat()
+        terms=dict(self.terms,date=day,delivery_date=(pilot_today()-timedelta(days=1)).isoformat(),
                    organizer_deliverable="Retouched photos",recipient_deliverable="Selected frames")
         self.assertEqual(self.a.request("/people/2/invite",terms)[0],200)
         route="/shoots/1/deliverables"
@@ -215,7 +257,7 @@ class PilotTests(unittest.TestCase):
         self.assertNotIn("https://example.com/revised",self.a.request(route)[1])
 
     def test_future_completed_shoot_cannot_deliver_yet(self):
-        future=(date.today()+timedelta(days=3)).isoformat()
+        future=(pilot_today()+timedelta(days=3)).isoformat()
         self.assertEqual(self.a.request("/people/2/invite",dict(self.terms,date=future))[0],200)
         self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"accept"})[0],200)
         self.assertEqual(self.a.request("/shoots/1/transition",{"revision":"2","action":"complete"})[0],200)
@@ -362,7 +404,7 @@ class PilotTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM shoots").fetchone()[0],0)
         terms=dict(self.terms,format="paid",amount="5000",price_unit="hour",
                    organizer_deliverable="Private organizer deliverable",recipient_deliverable="Retouched files",
-                   delivery_date=(date.today()+timedelta(days=25)).isoformat(),usage="<Private usage>")
+                   delivery_date=(pilot_today()+timedelta(days=25)).isoformat(),usage="<Private usage>")
         self.assertEqual(self.a.request("/people/2/invite",dict(terms,price_unit="bad"))[0],400)
         self.assertEqual(self.a.request("/people/2/invite",dict(terms,delivery_date="2020-01-01"))[0],400)
         self.assertEqual(self.a.request("/people/2/invite",terms)[0],200)
@@ -395,10 +437,10 @@ class PilotTests(unittest.TestCase):
         self.assertIn("На согласовании",self.c.request("/shoots/2")[1])
 
     def test_casting_brief_copies_to_invited_shoot_and_stays_independent(self):
-        deadline=(date.today()+timedelta(days=10)).isoformat()
+        deadline=(pilot_today()+timedelta(days=10)).isoformat()
         terms=dict(self.terms,format="paid",amount="4000",price_unit="package",
                    organizer_deliverable="Four looks",recipient_deliverable="Product photos",usage="Catalog only",
-                   delivery_date=(date.today()+timedelta(days=25)).isoformat(),
+                   delivery_date=(pilot_today()+timedelta(days=25)).isoformat(),
                    deadline=deadline,role_1="Модель",count_1="1")
         self.assertEqual(self.a.request("/castings/new",terms)[0],200)
         self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"1"})[0],200)
@@ -415,7 +457,7 @@ class PilotTests(unittest.TestCase):
             self.assertEqual(own_export(db,3)["my_organized_shoots"],[])
 
     def test_recipient_can_withdraw_confirmed_shoot_even_after_block(self):
-        day=(date.today()+timedelta(days=10)).isoformat()
+        day=(pilot_today()+timedelta(days=10)).isoformat()
         terms=dict(self.terms,date=day,time="10:00",duration="60")
         self.assertEqual(self.b.request("/availability",{"day":day,"clock":"10:00","duration":"90","kind":"free"})[0],200)
         self.assertEqual(self.a.request("/people/2/invite",terms)[0],200)
@@ -442,8 +484,8 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.a.request("/shoots/1/review",{"rating":"5","body":"Test","publish":"1"})[0],403)
 
     def test_role_dashboard_is_personal_and_actionable(self):
-        day=(date.today()+timedelta(days=10)).isoformat()
-        deadline=(date.today()+timedelta(days=5)).isoformat()
+        day=(pilot_today()+timedelta(days=10)).isoformat()
+        deadline=(pilot_today()+timedelta(days=5)).isoformat()
         brand=Client(self.base)
         self.assertEqual(brand.register("brand","Brand test","Бренд")[0],200)
         for client,role,name,city in [
@@ -535,7 +577,7 @@ class PilotTests(unittest.TestCase):
             self.assertTrue(all(password_verify(pw,u["password"]) for u in users))
             self.assertTrue(all(u["username"].startswith("demo_") for u in users))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM shoot_reviews").fetchone()[0],0)
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM castings WHERE deadline>?",(date.today().isoformat(),)).fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM castings WHERE deadline>?",(pilot_today().isoformat(),)).fetchone()[0],2)
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
         with self.assertRaises(FileExistsError):
             create_demo(demo_path)
@@ -611,7 +653,7 @@ class PilotTests(unittest.TestCase):
     def test_mutual_completion_reviews_and_moderation(self):
         from datetime import date,timedelta
         import subprocess,sys,json
-        past=(date.today()-timedelta(days=2)).isoformat()
+        past=(pilot_today()-timedelta(days=2)).isoformat()
         terms=dict(self.terms,date=past,title="Private shoot title",location="PRIVATE STUDIO")
         self.assertEqual(self.a.request("/people/2/invite",terms)[0],200)
         review={"rating":"4","body":"Good collaboration <script>alert(1)</script>","publish":"1"}
@@ -663,12 +705,12 @@ class PilotTests(unittest.TestCase):
 
     def test_review_requires_actual_end_and_respects_block(self):
         from datetime import date,timedelta
-        future=(date.today()+timedelta(days=4)).isoformat()
+        future=(pilot_today()+timedelta(days=4)).isoformat()
         self.assertEqual(self.a.request("/people/2/invite",dict(self.terms,date=future))[0],200)
         self.assertEqual(self.b.request("/shoots/1/transition",{"revision":"1","action":"accept"})[0],200)
         self.assertEqual(self.a.request("/shoots/1/transition",{"revision":"2","action":"complete"})[0],200)
         self.assertEqual(self.b.request("/shoots/1/attest",{"decision":"confirmed","confirm":"1"})[0],403)
-        past=(date.today()-timedelta(days=2)).isoformat()
+        past=(pilot_today()-timedelta(days=2)).isoformat()
         self.assertEqual(self.a.request("/people/2/invite",dict(self.terms,date=past))[0],200)
         self.assertEqual(self.b.request("/shoots/2/transition",{"revision":"1","action":"accept"})[0],200)
         self.assertEqual(self.a.request("/shoots/2/transition",{"revision":"2","action":"complete"})[0],200)
@@ -679,7 +721,7 @@ class PilotTests(unittest.TestCase):
 
     def test_availability_private_match_and_conflict(self):
         from datetime import date,timedelta
-        day=(date.today()+timedelta(days=10)).isoformat()
+        day=(pilot_today()+timedelta(days=10)).isoformat()
         def search(clock="",duration="60",**kwargs):
             return "/catalog?"+urllib.parse.urlencode(dict(available_date=day,available_time=clock,available_duration=duration,**kwargs))
         self.assertNotIn("Bob test",self.a.request(search())[1])
@@ -715,8 +757,8 @@ class PilotTests(unittest.TestCase):
 
     def test_availability_merges_windows_across_midnight(self):
         from datetime import date,timedelta
-        day=(date.today()+timedelta(days=12)).isoformat()
-        next_day=(date.today()+timedelta(days=13)).isoformat()
+        day=(pilot_today()+timedelta(days=12)).isoformat()
+        next_day=(pilot_today()+timedelta(days=13)).isoformat()
         for d,t,length in [(day,"23:00","60"),(next_day,"00:00","120")]:
             self.assertEqual(self.b.request("/availability",{"day":d,"clock":t,"duration":length,"kind":"free"})[0],200)
         query="/catalog?"+urllib.parse.urlencode({"available_date":day,"available_time":"23:30","available_duration":"120"})
@@ -959,8 +1001,8 @@ class PilotTests(unittest.TestCase):
             db.close()
 
     def test_private_casting_pipeline_compare_copy_and_stale_review(self):
-        day=(date.today()+timedelta(days=10)).isoformat()
-        deadline=(date.today()+timedelta(days=5)).isoformat()
+        day=(pilot_today()+timedelta(days=10)).isoformat()
+        deadline=(pilot_today()+timedelta(days=5)).isoformat()
         casting=dict(self.terms,title="Brand campaign",date=day,deadline=deadline,role_1="Модель",count_1="2",role_2="Стилист",count_2="1")
         self.assertEqual(self.a.request("/castings/new",casting)[0],200)
         for client,role in ((self.b,"Модель"),(self.c,"Стилист")):
@@ -1024,7 +1066,7 @@ class PilotTests(unittest.TestCase):
 
     def test_casting_application_and_shared_invitation(self):
         from datetime import date, timedelta
-        today=date.today()
+        today=pilot_today()
         casting=dict(self.terms,title="Synthetic casting",date=(today+timedelta(days=10)).isoformat(),deadline=(today+timedelta(days=5)).isoformat(),role_1="Модель",count_1="1",role_2="Стилист",count_2="1")
         self.assertEqual(self.a.request("/castings/new",dict(casting,deadline=(today-timedelta(days=1)).isoformat()))[0],400)
         self.assertEqual(self.a.request("/castings/new",dict(casting,role_2="Модель"))[0],400)
@@ -1068,7 +1110,7 @@ class PilotTests(unittest.TestCase):
 
     def test_casting_withdraw_reapply_and_stale(self):
         from datetime import date, timedelta
-        today=date.today()
+        today=pilot_today()
         data=dict(self.terms,title="Second casting",date=(today+timedelta(days=10)).isoformat(),deadline=(today+timedelta(days=3)).isoformat(),role_1="Модель",count_1="1")
         self.assertEqual(self.a.request("/castings/new",data)[0],200)
         self.assertEqual(self.a.request("/castings/1/edit",dict(data,revision="1",title="Revised casting"))[0],200)
@@ -1083,7 +1125,7 @@ class PilotTests(unittest.TestCase):
     def test_concurrent_casting_invites_reserve_only_one_slot(self):
         from datetime import date, timedelta
         from concurrent.futures import ThreadPoolExecutor
-        today=date.today()
+        today=pilot_today()
         casting=dict(self.terms,title="Limited casting",date=(today+timedelta(days=10)).isoformat(),deadline=(today+timedelta(days=5)).isoformat(),role_1="Модель",count_1="1")
         self.assertEqual(self.a.request("/castings/new",casting)[0],200)
         for client in (self.b,self.c):
@@ -1166,7 +1208,7 @@ class PilotTests(unittest.TestCase):
         import io
         from datetime import date,timedelta
         from PIL import Image
-        today=date.today()
+        today=pilot_today()
         casting=dict(self.terms,title="Blocked casting",date=(today+timedelta(days=10)).isoformat(),deadline=(today+timedelta(days=5)).isoformat(),role_1="Модель",count_1="1")
         self.assertEqual(self.a.request("/castings/new",casting)[0],200)
         self.assertEqual(self.b.request("/castings/1/apply",{"role":"Модель","revision":"1","note":"Existing application"})[0],200)
@@ -1205,7 +1247,7 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.c.request("/teams/1/respond",{"decision":"accept"})[0],200)
         self.assertNotIn("Связанная договоренность",self.c.request("/teams/1")[1])
         self.assertEqual(self.c.request("/shoots/1")[0],404)
-        self.assertEqual(self.a.request("/teams/1/tasks",{"title":"Prepare garment","notes":"Synthetic task","assignee":"3","deadline":(date.today()+timedelta(days=5)).isoformat()})[0],200)
+        self.assertEqual(self.a.request("/teams/1/tasks",{"title":"Prepare garment","notes":"Synthetic task","assignee":"3","deadline":(pilot_today()+timedelta(days=5)).isoformat()})[0],200)
         self.assertEqual(self.b.request("/teams/1/tasks/1/toggle",{"revision":"1"})[0],404)
         self.assertEqual(self.c.request("/teams/1/tasks/1/toggle",{"revision":"1"})[0],200)
         self.assertIn("Готово",self.a.request("/teams/1")[1])

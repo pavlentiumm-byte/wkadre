@@ -1,9 +1,9 @@
 """Appearance preferences and dashboard view using real pilot data."""
 from __future__ import annotations
-from datetime import date, datetime
+from server.pilot_clock import pilot_now
 import json
 from urllib.parse import urlencode
-from server import communication as com, castings, reviews, profiles, delivery, project_plan
+from server import communication as com, castings, reviews, profiles, delivery, project_plan, availability
 from server.common import Problem, esc, select, FORMATS
 
 SCHEMA = """
@@ -83,7 +83,7 @@ def profile_checklist(db,user):
         steps.append(("Портфолио",image,"/portfolio","Добавь собственный условный пример работы."))
         terms=bool(user["tfp"] or user["rate"] is not None or db.execute("SELECT 1 FROM services WHERE user_id=? LIMIT 1",(uid,)).fetchone())
         steps.append(("Формат работы",terms,"/profile#profile-basics","Укажи готовность к TFP, ориентир цены или обсуди услуги."))
-        free=bool(db.execute("SELECT 1 FROM availability_slots WHERE user_id=? AND kind='free' AND ends>? LIMIT 1",(uid,datetime.now().isoformat(timespec="minutes"))).fetchone())
+        free=bool(db.execute("SELECT 1 FROM availability_slots WHERE user_id=? AND kind='free' AND ends>? LIMIT 1",(uid,pilot_now().isoformat(timespec="minutes"))).fetchone())
         steps.append(("Доступность по желанию",free,"/calendar#availability","Укажи свободные часы, если хочешь появляться в поиске по дате."))
     completed=sum(bool(s[1]) for s in steps)
     items="".join(f'<li class="pilot-checklist-item"><span class="pilot-checklist-status" aria-label="{"Готово" if done else "Можно добавить"}">{"✓" if done else "○"}</span><div><a href="{href}">{esc(label)}</a><p>{esc(text)}</p></div><span class="tag">{"Готово" if done else "По желанию"}</span></li>' for label,done,href,text in steps)
@@ -96,6 +96,9 @@ def next_actions(db,user):
     # Pending incoming invitations are already the caller's own agreement.
     for s in db.execute("SELECT id,terms FROM shoots WHERE recipient=? AND status='pending' ORDER BY updated_at DESC,id DESC LIMIT 10",(uid,)):
         result.append(("Входящее предложение",json.loads(s["terms"])["title"],"Посмотреть условия",f'/shoots/{s["id"]}'))
+    for s in db.execute("SELECT * FROM shoots WHERE organizer=? AND status='confirmed' ORDER BY updated_at DESC,id DESC",(uid,)):
+        if s["recipient"] not in blocked and reviews.ended(s):
+            result.append(("Время съемки прошло",json.loads(s["terms"])["title"],"Проверить и завершить",f'/shoots/{s["id"]}'))
     result.extend(delivery.pending_actions(db,uid))
     result.extend(project_plan.dashboard_actions(db,uid))
     # Existing shared shoots: recipient confirms conclusion, then each participant can review.
@@ -163,7 +166,7 @@ class DesignViews:
         upcoming=[]
         for row in self.db.execute("SELECT * FROM shoots WHERE (organizer=? OR recipient=?) AND status='confirmed'",(uid,uid)):
             t=json.loads(row["terms"])
-            if t["date"]>=date.today().isoformat():
+            if availability.interval(t["date"],t["time"],t["duration"])[1]>pilot_now():
                 upcoming.append((t["date"],t["time"],row["id"],t))
         upcoming.sort(key=lambda i:(i[0],i[1],i[2]))
         shoots=''.join(f'<article class="pilot-summary-card"><span class="tag">Подтверждена</span><h3>{esc(t["title"])}</h3><p>{esc(d)} · {esc(tm)} · {esc(t["city"])}</p><a class="pilot-secondary" href="/shoots/{sid}">Открыть съемку</a></article>' for d,tm,sid,t in upcoming[:2])

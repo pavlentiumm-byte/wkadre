@@ -70,7 +70,7 @@ async function run(){
   assert.match(await a.locator('main').innerText(),/Test Bob/);
   await a.getByRole('link',{name:'Test Bob',exact:true}).click();
   await a.getByRole('link',{name:'Предложить съемку'}).click();
-  const values={title:'Synthetic fashion shoot',concept:'<script>window.injected=true</script> synthetic only',date:new Date(Date.now()+20*86400000).toISOString().slice(0,10),time:'12:00',city:'Test city',location:'Synthetic Studio',role:'Модель',duration:'90',requirements:'5 photos'};
+  const values={title:'Synthetic fashion shoot',concept:'<script>window.injected=true</script> synthetic only',date:new Date(Date.now()+3*3600000+20*86400000).toISOString().slice(0,10),time:'12:00',city:'Test city',location:'Synthetic Studio',role:'Модель',duration:'90',requirements:'5 photos'};
   for(const [name,value] of Object.entries(values))await a.locator('[name='+name+']').fill(value);
   await a.locator('[name=format]').selectOption('tfp');
   await a.getByRole('button',{name:'Отправить предложение'}).click();
@@ -171,8 +171,8 @@ async function run(){
   await a.getByRole('button',{name:'Выбрать шаблон'}).click();
   assert.equal(await a.locator('[name=title]').inputValue(),'');
 
-  const future=new Date(Date.now()+10*86400000).toISOString().slice(0,10);
-  const deadline=new Date(Date.now()+5*86400000).toISOString().slice(0,10);
+  const future=new Date(Date.now()+3*3600000+10*86400000).toISOString().slice(0,10);
+  const deadline=new Date(Date.now()+3*3600000+5*86400000).toISOString().slice(0,10);
   const castValues={title:'Synthetic casting',concept:'Studio editorial',date:future,time:'12:00',city:'Test city',location:'Synthetic Studio',duration:'60',deadline,count_1:'1'};
   for(const [name,value] of Object.entries(castValues))await a.locator('[name='+name+']').fill(value);
   await a.locator('[name=role_1]').selectOption('Модель');
@@ -325,7 +325,7 @@ async function run(){
   await b.waitForURL(base);
   await b.goto(new URL('/profile',base).href); assert.equal(await b.locator('form[action="/profile"] [name=name]').inputValue(),'Test Bob');
   // Availability search uses explicitly offered hours, not other users' private calendars.
-  const offerDay=new Date(Date.now()+14*86400000).toISOString().slice(0,10);
+  const offerDay=new Date(Date.now()+3*3600000+14*86400000).toISOString().slice(0,10);
   await b.goto(new URL('/calendar#availability',base).href);
   const slot=b.locator('form[action="/availability"]');
   await slot.locator('[name=day]').fill(offerDay);
@@ -349,7 +349,7 @@ async function run(){
   await a.getByRole('button',{name:'Найти'}).click();
   assert.equal(await a.getByRole('link',{name:'Test Bob',exact:true}).count(),0);
   // A review is only published after both direct participants confirm a past shoot.
-  const pastDay=new Date(Date.now()-3*86400000).toISOString().slice(0,10);
+  const pastDay=new Date(Date.now()+3*3600000-3*86400000).toISOString().slice(0,10);
   await a.goto(new URL('/people/2/invite',base).href);
   for(const [name,value] of Object.entries({...values,title:'Private review test shoot',date:pastDay,location:'Private review location'})) await a.locator('[name='+name+']').fill(value);
   await a.locator('[name=format]').selectOption('tfp');
@@ -471,7 +471,7 @@ async function run(){
   }
   // Recipient can explicitly withdraw a confirmed agreement, even without private reasons.
   await a.goto(new URL('/people/2/invite',base).href);
-  for(const [name,value] of Object.entries({...values,title:'Synthetic cancellation test',date:new Date(Date.now()+31*86400000).toISOString().slice(0,10)}))await a.locator('[name='+name+']').fill(value);
+  for(const [name,value] of Object.entries({...values,title:'Synthetic cancellation test',date:new Date(Date.now()+3*3600000+31*86400000).toISOString().slice(0,10)}))await a.locator('[name='+name+']').fill(value);
   await a.locator('[name=format]').selectOption('tfp');
   await a.getByRole('button',{name:'Отправить предложение'}).click();
   await a.waitForURL('**/shoots/4');
@@ -488,6 +488,14 @@ async function run(){
   await c.locator('#content').waitFor();
   await c.waitForFunction(()=>document.querySelector('#content').children.length>0);
   // Manifest and service worker use actual browser APIs; no offline private data.
+  await a.goto(new URL('/profile',base).href);
+  await a.getByRole('link',{name:'Идея будущей подписки'}).click();
+  assert.match(await a.locator('main').innerText(),/не действующие тарифы/);
+  assert.match(await a.locator('main').innerText(),/199-399 ₽/);
+  assert.match(await a.locator('main').innerText(),/790-1490 ₽/);
+  assert.equal(await a.locator('.pilot-plan-grid article').count(),3);
+  assert.equal(await a.locator('.pilot-plan-grid form').count(),0);
+  assert.match(await a.locator('.pilot-warning').innerText(),/МСК \(UTC\+03\)/);
   await a.goto(new URL('/app-install',base).href);
   assert.match(await a.locator('main').innerText(),/ВКадре как приложение/);
   const cdp=await a.context().newCDPSession(a);

@@ -12,12 +12,12 @@ FIELDS = {"title": 100, "concept": 2000, "date": 10, "time": 5, "city": 100, "lo
 FIELDS.update({"price_unit":12,"organizer_deliverable":1000,"recipient_deliverable":1000,
                "delivery_date":10,"usage":1000})
 PRICE_UNITS={"":"Не указано","shoot":"За съемку","hour":"За час","shift":"За смену","package":"За пакет"}
-LABELS = {"title": "Название", "concept": "Идея", "date": "Дата", "time": "Время", "city": "Город",
+LABELS = {"title": "Название", "concept": "Идея", "date": "Дата (МСК)", "time": "Время (МСК)", "city": "Город",
           "location": "Место", "role": "Роль участника", "format": "Формат", "amount": "Бюджет",
           "currency": "Валюта", "duration": "Длительность, мин.", "requirements": "Требования",
           "comment": "Комментарий", "price_unit":"Единица оплаты",
           "organizer_deliverable":"Что передает организатор", "recipient_deliverable":"Что передает участник",
-          "delivery_date":"Срок передачи результата", "usage":"Условия использования / публикации"}
+          "delivery_date":"Срок передачи результата (МСК)", "usage":"Условия использования / публикации"}
 
 def esc(value):
     return html.escape(str(value if value is not None else ""), quote=True)

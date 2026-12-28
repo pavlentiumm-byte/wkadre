@@ -1,5 +1,5 @@
 """Shared team task stages; personal deadlines visible to accepted members only."""
-from datetime import date
+from server.pilot_clock import pilot_today
 from server.common import Problem, esc, select
 from server import teams
 
@@ -23,7 +23,7 @@ def stage_field(stage="unspecified"):
 def task_label(task):
     if task["done"]:
         return "Готово"
-    if task["deadline"] and task["deadline"]<date.today().isoformat():
+    if task["deadline"] and task["deadline"]<pilot_today().isoformat():
         return "В работе · срок прошел"
     return "В работе"
 
@@ -35,11 +35,11 @@ def personal_tasks(db,uid):
     return [r for r in rows if not teams.has_conflict(db,r["team_id"],uid)]
 
 def dashboard_actions(db,uid):
-    return [(("Моя задача · срок прошел" if r["deadline"] and r["deadline"]<date.today().isoformat() else "Моя задача"),r["title"],"Открыть проект",f'/teams/{r["team_id"]}#tasks') for r in personal_tasks(db,uid)[:3]]
+    return [(("Моя задача · срок прошел" if r["deadline"] and r["deadline"]<pilot_today().isoformat() else "Моя задача"),r["title"],"Открыть проект",f'/teams/{r["team_id"]}#tasks') for r in personal_tasks(db,uid)[:3]]
 
 def calendar_panel(db,uid):
     rows=[r for r in personal_tasks(db,uid) if r["deadline"]]
     if not rows:
         return ""
     body="".join(f'<li>{esc(r["deadline"])} · <a href="/teams/{r["team_id"]}#tasks">{esc(r["title"])}</a> · {esc(r["project_title"])} · {esc(task_label(r))}</li>' for r in rows[:30])
-    return '<section class="pilot-panel"><h2>Мои задачи с дедлайнами</h2><ul class="pilot-history">'+body+'</ul></section>'
+    return '<section class="pilot-panel"><h2>Мои задачи с дедлайнами (МСК)</h2><ul class="pilot-history">'+body+'</ul></section>'

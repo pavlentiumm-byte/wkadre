@@ -20,7 +20,7 @@ from server.availability import AvailabilityViews
 from server.reviews import ReviewViews
 from server.locations import LocationViews
 from server.inspiration import InspirationViews
-from server import briefs, pwa_support, discovery_views, delivery, project_budget, project_plan
+from server import briefs, pwa_support, discovery_views, delivery, project_budget, project_plan, pricing
 from server.project_budget import BudgetViews
 from server.delivery import DeliveryViews
 from server.discovery_views import DiscoveryViews
@@ -206,7 +206,7 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
 <title>{esc(title)} - ВКадре</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/pilot.css"><link rel="stylesheet" href="/pilot-design.css"></head><body>
 <a class="pilot-skip" href="#main-content">Перейти к содержанию</a><aside><a class="logo" href="/">◉ ВКадре</a><div class="city">Творческое сообщество · 18+</div><div class="nav-title">РАБОЧИЙ ПИЛОТ</div><nav aria-label="Главное меню">{links}</nav><div class="side-note">✧<br>Создавай вместе.<small><a href="/demo/">Открыть исходный локальный демо-сайт</a></small></div></aside>
 <main id="main-content" tabindex="-1"><header><div class="pilot-breadcrumb"><a class="mobile-logo" href="/">ВКадре</a><span>Сообщество / {esc(title)}</span></div><div class="pilot-header">{identity}{header}</div></header>{quick}
-<div class="pilot-warning">Закрытый тестовый режим. Используй вымышленные профили и условия, не вводи реальные персональные данные. <a href="/demo/">Демоверсия</a></div>
+<div class="pilot-warning">Закрытый тестовый режим. Все даты и часы: МСК (UTC+03). Используй вымышленные профили и условия, не вводи реальные персональные данные. <a href="/demo/">Демоверсия</a></div>
 {intro}
 {body}<footer><span>◉ Хорошие кадры начинаются с хороших знакомств.</span><a href="/app-install">Установить приложение</a></footer></main></body></html>''')
 
@@ -310,6 +310,9 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
             self.page("Творчество начинается здесь", design.landing_hero(False)+'<div class="pilot-auth" id="pilot-auth"><section class="pilot-panel"><h2>Вход</h2>'+self.form("/login",field("username","Логин",required=True,limit=32)+field("password","Пароль",kind="password",required=True,limit=128),"Войти")+'<a href="/recover">Забыл пароль?</a></section>'+registration+'</div>')
             return
         require_user(self.user)
+        if path=="/plans":
+            self.page("Идея будущей подписки",pricing.page())
+            return
         if self.budget_get(path) or self.delivery_get(path) or self.discovery_get(path) or self.inspiration_get(path,query) or self.location_get(path,query) or self.review_get(path) or self.professional_get(path) or self.casting_get(path,query) or self.communication_get(path) or self.team_get(path):
             return
         if path=="/" and not query:
@@ -385,7 +388,7 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
             profile = field("name","Псевдоним",u["name"],required=True,limit=80)+select("role","Профессия",[(r,r) for r in ROLES],u["role"])+field("city","Город",u["city"],limit=100)+field("specialties","Жанры и специализация",u["specialties"],limit=200)+field("bio","О себе",u["bio"],"textarea",limit=2000)+field("rate","Стоимость в ₽/час",u["rate"] if u["rate"] is not None else "",limit=9)+f'<label><input type="checkbox" name="tfp" value="1"{" checked" if u["tfp"] else ""}> Готовность к TFP</label>'
             details=profiles.get_details(self.db,u["id"],u["role"])
             detail_form=''.join(field("detail_"+k,label,details.get(k,""),limit=limit) for k,(label,limit,bounds) in profiles.fields_for(u["role"]).items())
-            self.page("Мой профиль",design.profile_checklist(self.db,u)+'<div class="pilot-panel" id="profile-basics">'+self.form("/profile",profile)+'</div><div class="pilot-panel" id="professional-details"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a> <a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a> <a class="pilot-secondary" href="/calendar#availability">Моя доступность</a> <a class="pilot-secondary" href="/locations/mine">Мои локации</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>'+self.received_reviews(u["id"]))
+            self.page("Мой профиль",design.profile_checklist(self.db,u)+'<div class="pilot-panel" id="profile-basics">'+self.form("/profile",profile)+'</div><div class="pilot-panel" id="professional-details"><h2>Профессиональные параметры</h2><p>Поля зависят от профессии; если меняешь профессию, сначала сохрани основной профиль.</p>'+self.form("/profile/details",detail_form)+'</div><div class="pilot-panel"><a class="primary" href="/services">Услуги и цены</a> <a class="primary" href="/portfolio">Портфолио и снепы</a> <a class="pilot-secondary" href="/blocks">Заблокированные аккаунты</a> <a class="pilot-secondary" href="/settings/security">Безопасность аккаунта и данные</a> <a class="pilot-secondary" href="/plans">Идея будущей подписки</a> <a class="pilot-secondary" href="/calendar#availability">Моя доступность</a> <a class="pilot-secondary" href="/locations/mine">Мои локации</a></div><div class="pilot-panel"><h2>Оформление</h2>'+self.form("/settings/appearance",design.appearance_fields(self.db,u),"Сохранить оформление")+'</div>'+self.received_reviews(u["id"]))
             return
         if match := re.fullmatch(r"/people/([0-9]{1,18})", path):
             p = self.db.execute("SELECT id,username,name,role,city,specialties,bio,tfp,rate FROM users WHERE id=?", (int(match[1]),)).fetchone()
@@ -436,7 +439,7 @@ class Handler(BudgetViews, DeliveryViews, DiscoveryViews, InspirationViews, Loca
                 warning='<p class="pilot-conflict">Есть пересечение в твоем календаре</p>' if row["status"] in ("pending","confirmed") and availability.conflict(self.db,self.user["id"],t,row["id"]) else ""
                 cards.append(f'<article class="pilot-panel"><span class="tag">{esc(reviews.completion_label(self.db,row))}</span><h2><a href="/shoots/{row["id"]}">{esc(t["title"])}</a></h2><p>{esc(t["date"])} · {esc(t["time"])} · {esc(t["city"])}</p><p>{esc(row["organizer_name"])} ↔ {esc(row["recipient_name"])}</p>{warning}<a class="pilot-secondary" href="/shoots/{row["id"]}">Открыть карточку</a></article>')
             availability_panel=(delivery.calendar_panel(self.db,self.user["id"])+project_plan.calendar_panel(self.db,self.user["id"])+self.availability_panel()) if path=="/calendar" else ""
-            self.page("Календарь съемок" if path=="/calendar" else "Мои съемки",('<p><a class="primary" href="#availability">Указать свободные часы</a></p>' if path=="/calendar" else "")+'<p class="pilot-muted">Карточки хранятся на сервере. Обнови страницу, чтобы увидеть изменения другого участника.</p><div class="pilot-list">'+("".join(cards) or '<p class="empty">Пока нет съемок.</p>')+'</div>'+availability_panel)
+            self.page("Календарь съемок" if path=="/calendar" else "Мои съемки",('<p><a class="primary" href="#availability">Указать свободные часы</a></p>' if path=="/calendar" else "")+'<p class="pilot-muted">Время съемок и дедлайнов: МСК (UTC+03). Ранее записанные часы не пересчитаны. Карточки хранятся на сервере. Обнови страницу, чтобы увидеть изменения другого участника.</p><div class="pilot-list">'+("".join(cards) or '<p class="empty">Пока нет съемок.</p>')+'</div>'+availability_panel)
             return
         if match:=re.fullmatch(r"/shoots/([0-9]{1,18})(/edit)?",path):
             s=self.shoot(int(match[1]))

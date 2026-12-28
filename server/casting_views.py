@@ -3,6 +3,7 @@ import json
 import re
 import time
 from datetime import date
+from server.pilot_clock import pilot_today
 from server import profiles, castings, briefs, communication as com
 from server.common import Problem, ROLES, FORMATS, STATES, FIELDS, LABELS, esc, field, select, validate_terms
 
@@ -192,7 +193,7 @@ class CastingViews:
                 body+=f'<div class="pilot-panel"><a class="pilot-secondary" href="/castings/{c["id"]}/edit">Изменить объявление</a> <a class="pilot-secondary" href="/castings/{c["id"]}/copy">Создать копию кастинга</a>'
                 if c["status"]=="open":
                     body+=self.form(f'/castings/{c["id"]}/state',f'<input type="hidden" name="revision" value="{c["revision"]}"><input type="hidden" name="state" value="closed">',"Закрыть набор")
-                elif c["deadline"]>=date.today().isoformat():
+                elif c["deadline"]>=pilot_today().isoformat():
                     body+=self.form(f'/castings/{c["id"]}/state',f'<input type="hidden" name="revision" value="{c["revision"]}"><input type="hidden" name="state" value="open">',"Открыть набор")
                 body+="</div>"+self.casting_pipeline(c,query)
             else:
@@ -251,7 +252,7 @@ class CastingViews:
                     self.db.executemany("INSERT INTO casting_roles VALUES (?,?,?)",[(cid,r,n) for r,n in roles.items()])
                 else:
                     state=f.get("state","")
-                    if state not in ("open","closed") or state==c["status"] or (state=="open" and c["deadline"]<date.today().isoformat()):
+                    if state not in ("open","closed") or state==c["status"] or (state=="open" and c["deadline"]<pilot_today().isoformat()):
                         raise Problem(400,"Нельзя изменить статус набора.")
                     self.db.execute("UPDATE castings SET status=?,revision=revision+1,updated_at=? WHERE id=?",(state,now,cid))
             else:
